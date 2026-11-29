@@ -4,7 +4,7 @@ FastAPI backend for FounderOS. This first version covers weeks 1–3 of the CRO 
 
 - Leads, contacts, interactions and the sales pipeline
 - Workspace settings (your services, price range, ideal client, tone) that the agent reads
-- The CRO agent's **lead research + fit score**, running on free AI (LM Studio or Ollama locally, Gemini and Groq free tiers in the cloud)
+- The CRO agent's **lead research + fit score** and a separate **re-score**, running on free AI (LM Studio or Ollama locally, Gemini and Groq free tiers in the cloud)
 - Audit log of every change and agent run
 
 Everything runs on your own computer for ₹0.
@@ -31,13 +31,22 @@ The backend uses two orders. **Heavy tasks** (research, proposals) try Gemini an
 
 1. Install LM Studio from https://lmstudio.ai
 2. Download a model. With an 8 GB GPU, a 7B–8B instruct model in Q4 quantization is the sweet spot (smarter than 4B, still fast). Use 4B if it runs slowly.
-3. Load it with a context length of at least 8192. A short context silently cuts long prompts, a common reason local models feel limited.
+3. Load it with a context length of **16384**. Research needs the prompt plus a long reply (reasoning models write about 4,000 tokens), which nearly fills 8192 once web search is on.
 4. Open the Developer tab and start the server (default `http://localhost:1234`).
 5. Copy the model's API identifier into `LOCAL_AI_MODEL` in `.env`.
 
+Or from a terminal, using LM Studio's `lms` tool:
+
+```powershell
+lms server start
+lms load prism-ml/bonsai-27b -c 16384
+```
+
+With `bonsai-27b` on an 8 GB RTX 5050 laptop GPU (about 5.7 GB used), research took a little over 2 minutes and a re-score about 1.5. A local run is given up after 10 minutes.
+
 Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_URL` to their address.
 
-**Ollama instead (optional):** install from https://ollama.com, run `ollama pull <model>`, and set `OLLAMA_MODEL`. `OLLAMA_NUM_CTX` (default 8192) fixes Ollama's short default context.
+**Ollama instead (optional):** install from https://ollama.com, run `ollama pull <model>`, and set `OLLAMA_MODEL`. `OLLAMA_NUM_CTX` (default 8192) fixes Ollama's short default context; set 16384 for research with web search.
 
 **Free cloud models (recommended for heavy tasks).** Add to `.env`:
 
@@ -46,7 +55,7 @@ Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_
 
 Model names change often, so copy them from the consoles rather than from tutorials. On Gemini's free tier Google may use your prompts to improve its products, so keep confidential client details local.
 
-**Optional web search:** a free Tavily key (app.tavily.com, 1,000 credits/month) in `TAVILY_API_KEY`. Without it, research uses only the lead's own website and your notes.
+**Optional web search:** a free Tavily key (app.tavily.com, 1,000 credits/month) in `TAVILY_API_KEY`. Without it, research uses only the lead's own website (home page plus up to two about/team pages) and your notes. Search results are reused for 7 days.
 
 ## 3. Run it
 
@@ -64,13 +73,16 @@ Your frontend's `src/services/api.js` already points at `http://localhost:8000/a
 
 ## 4. Try the CRO agent
 
-In http://localhost:8000/docs:
+In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localhost:5173.
 
-1. `PUT /api/v1/workspace/settings` with your real company name, services, prices and ideal client.
-2. `POST /api/v1/sales/leads` with a real company and its website.
-3. `POST /api/v1/sales/leads/{id}/research` → returns an agent task id.
-4. `GET /api/v1/sales/agent-tasks/{task_id}` until `status` is `succeeded` (a local model can take a minute).
-5. `GET /api/v1/sales/leads/{id}` → see `latest_research` with the brief, fit score and sources.
+1. **Settings → Company & Sales:** your services, price range, ideal client and tone. The agent reads these on every run.
+2. **Sales (CRO):** add a lead with its website, open it and press **Research**.
+3. Open each source link and check that the page supports the claim.
+4. After a call, log it and press **Re-score fit**.
+
+**What the brief contains:** summary, company size, decision makers, pain points, news, tech stack, talking points, open questions, fit score and the pages read. **What the run did** (pages, searches, model, tokens) is listed under the brief.
+
+The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/workspace/settings`, `POST /api/v1/sales/leads`, `POST /api/v1/sales/leads/{id}/research`, then `GET /api/v1/sales/agent-tasks/{task_id}` until `status` is `succeeded`, and `GET /api/v1/sales/leads/{id}`.
 
 ## API overview
 
@@ -82,18 +94,26 @@ In http://localhost:8000/docs:
 | POST | `/api/v1/sales/leads` | Add a lead (with contacts) |
 | GET / PATCH / DELETE | `/api/v1/sales/leads/{id}` | Lead detail, update or move stage, delete |
 | POST | `/api/v1/sales/leads/{id}/interactions` | Log a call, email, meeting or note |
+| POST / DELETE | `/api/v1/sales/leads/{id}/contacts[/{contact_id}]` | Add or remove a contact |
 | GET | `/api/v1/sales/pipeline/summary` | Value per stage, stale leads, win rate |
 | POST | `/api/v1/sales/leads/{id}/research` | Start research + fit score (background) |
 | GET | `/api/v1/sales/leads/{id}/research` | Past research briefs |
-| GET | `/api/v1/sales/agent-tasks/{id}` | Status and result of an agent run |
+| POST | `/api/v1/sales/leads/{id}/score` | Re-score the fit from notes, activity and the last brief |
+| GET | `/api/v1/sales/agent-tasks/{id}` | Status, result and log of an agent run |
 
-Pipeline stages: `new → researched → contacted → discovery → proposal_sent → negotiation → won / lost`. A lead is **stale** after 3 days without a call, email or meeting.
+Pipeline stages: `new → qualified → discovery → proposal_sent → negotiation → won / lost`. A lead is **stale** after 3 days without a call, email or meeting. Research and re-scoring never move a lead's stage. Databases that still use the old `researched` / `contacted` stages are converted on startup.
+
+All times are stored and returned as UTC. A research run that was still active when the server stopped is marked `failed` on the next start.
 
 ## Safety built in
 
 - The agent only researches and scores. Nothing is ever sent to anyone.
+- Email addresses, phone numbers and your contacts' names are removed from text before it goes to a model. People named on pages the agent reads are kept, so it can list decision makers.
+- A decision maker is listed only if the name appears on a page that was read.
+- A **source** link means that page was read. It does not prove the page supports the claim.
 - Scraped web content is marked as untrusted in prompts, so instructions hidden in a website are ignored.
-- Source links the model invents are removed: only pages actually fetched count as sources.
+- Source links the model invents are removed: only pages actually fetched count as sources. A claim without one shows as **unverified**.
+- Re-scoring uses your local model first, because call notes are confidential.
 - A daily cap on agent runs (`DAILY_AGENT_RUN_LIMIT`) protects your free quotas.
 - Free-tier limits (HTTP 429) switch to the next provider instead of charging you.
 
@@ -105,11 +125,10 @@ python -m pytest -q
 
 ## Database
 
-Default is a local SQLite file (`founderos.db`), so there's nothing to install. To use MySQL in Docker as in `architecture.md`, set `DATABASE_URL=mysql+pymysql://user:pass@localhost:3306/founderos` in `.env`. Tables are created on startup; add Alembic migrations once the schema settles.
+Default is a local SQLite file (`founderos.db`), so there's nothing to install. New optional columns are added to older databases on startup. To use MySQL in Docker as in `architecture.md`, set `DATABASE_URL=mysql+pymysql://user:pass@localhost:3306/founderos` in `.env`. Tables are created on startup; add Alembic migrations once the schema settles.
 
 ## Not built yet (next weeks)
 
-- Week 2: Pipeline board and lead detail screens in the React frontend
 - Week 4: Call prep, proposal drafts, Approvals
 - Week 5: Daily stale-lead check, follow-up drafts, CRO chat
 - Week 6: Company brain (knowledge + win/loss reviews)

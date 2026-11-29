@@ -1,5 +1,5 @@
 // src/pages/Home.jsx
-import React from 'react';
+import { useEffect } from 'react';
 import WelcomeBanner from '../components/dashboard/WelcomeBanner';
 import MetricCard from '../components/dashboard/MetricCard';
 import BusinessPerformance from '../components/dashboard/BusinessPerformance';
@@ -9,16 +9,36 @@ import DepartmentOverview from '../components/dashboard/DepartmentOverview';
 import RecentActivity from '../components/dashboard/RecentActivity';
 import QuickActions from '../components/dashboard/QuickActions';
 import { mockKpis } from '../data/mockDashboard';
+import { formatINR } from '../components/sales/salesUtils';
+import { useSales } from '../context/salesContext';
 
 export default function Home() {
+  const { summary, offline, refreshSummary } = useSales();
+
+  useEffect(() => {
+    refreshSummary();
+  }, [refreshSummary]);
+
+  // The one card with live data; the others are still demonstration figures.
+  const pipelineKpi = {
+    id: 'pipeline-value',
+    title: 'Pipeline Value',
+    value: summary ? formatINR(summary.open_pipeline_value_inr) : '—',
+    change: summary
+      ? `${summary.open_leads} open · ${summary.stale_leads} need follow-up`
+      : offline ? 'Backend offline' : 'Loading…',
+    trendColor: 'purple',
+    icon: 'Target',
+  };
+
   return (
     <div className="page-container">
       {/* 1. Dynamic Welcome Greeting Banner */}
       <WelcomeBanner />
 
-      {/* 2. Top Metric KPI Cards (4 Cards) */}
+      {/* 2. Top Metric KPI Cards (5 Cards) */}
       <div className="metrics-grid">
-        {mockKpis.map((kpi) => (
+        {[pipelineKpi, ...mockKpis].map((kpi) => (
           <MetricCard key={kpi.id} kpi={kpi} />
         ))}
       </div>

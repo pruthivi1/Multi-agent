@@ -1,7 +1,10 @@
 // src/pages/Settings.jsx
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import CompanySettings from '../components/sales/CompanySettings';
 import {
   Settings as SettingsIcon,
+  Building2,
   User,
   Sliders,
   Bell,
@@ -15,7 +18,9 @@ import { useApp } from '../context/AppContext';
 
 export default function Settings() {
   const { addToast } = useApp();
-  const [activeTab, setActiveTab] = useState('profile');
+  const [searchParams] = useSearchParams();
+  // Links such as /settings?tab=company open that tab directly.
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profile');
   const [founderProfile, setFounderProfile] = useState({
     name: 'Pruthivi Raj',
     role: 'Founder & CEO',
@@ -56,6 +61,7 @@ export default function Settings() {
         <div className="dashboard-card" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
           {[
             { id: 'profile', label: 'Founder Profile', icon: User },
+            { id: 'company', label: 'Company & Sales', icon: Building2 },
             { id: 'ai', label: 'AI Configuration', icon: Cpu },
             { id: 'security', label: 'Security & Auth', icon: Shield },
             { id: 'notifications', label: 'Notifications', icon: Bell },
@@ -143,6 +149,8 @@ export default function Settings() {
               </form>
             </div>
           )}
+
+          {activeTab === 'company' && <CompanySettings />}
 
           {activeTab === 'ai' && (
             <div className="dashboard-card">

@@ -32,3 +32,16 @@ class AgentTask(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the run did: what was sent, tools called, and each model call with its token counts.
+    trace: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class SearchCache(Base):
+    """Web search results, reused for a few days to protect the free search quota."""
+
+    __tablename__ = "search_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    query: Mapped[str] = mapped_column(String(500), unique=True)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

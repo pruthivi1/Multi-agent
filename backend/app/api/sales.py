@@ -1,12 +1,16 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from app.agent.research import DailyLimitReached, execute_research_task, queue_research
+from app.agent.research import run_research
+from app.agent.runs import DailyLimitReached, Handler, active_task, execute_task, queue_task
+from app.agent.scoring import run_score
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models import AgentTask, Lead, LeadStage
 from app.schemas.agent import AgentTaskOut
 from app.schemas.lead import (
+    ContactIn,
+    ContactOut,
     InteractionIn,
     InteractionOut,
     LeadCreate,
@@ -39,18 +43,18 @@ def list_leads(stage: LeadStage | None = None, search: str | None = None, db: Se
 
 @router.post("/leads", response_model=LeadDetail, status_code=status.HTTP_201_CREATED)
 def create_lead(data: LeadCreate, db: Session = Depends(get_db)):
-    return lead_service.to_detail(lead_service.create_lead(db, data))
+    return lead_service.to_detail(db, lead_service.create_lead(db, data))
 
 
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 def get_lead(lead_id: int, db: Session = Depends(get_db)):
-    return lead_service.to_detail(_lead_or_404(lead_id, db))
+    return lead_service.to_detail(db, _lead_or_404(lead_id, db))
 
 
 @router.patch("/leads/{lead_id}", response_model=LeadDetail)
 def update_lead(lead_id: int, data: LeadUpdate, db: Session = Depends(get_db)):
     lead = _lead_or_404(lead_id, db)
-    return lead_service.to_detail(lead_service.update_lead(db, lead, data))
+    return lead_service.to_detail(db, lead_service.update_lead(db, lead, data))
 
 
 @router.delete("/leads/{lead_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -64,6 +68,21 @@ def log_interaction(lead_id: int, data: InteractionIn, db: Session = Depends(get
     return lead_service.add_interaction(db, _lead_or_404(lead_id, db), data)
 
 
+@router.post("/leads/{lead_id}/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
+def add_contact(lead_id: int, data: ContactIn, db: Session = Depends(get_db)):
+    return lead_service.add_contact(db, _lead_or_404(lead_id, db), data)
+
+
+@router.delete("/leads/{lead_id}/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_contact(lead_id: int, contact_id: int, db: Session = Depends(get_db)):
+    lead = _lead_or_404(lead_id, db)
+    contact = next((c for c in lead.contacts if c.id == contact_id), None)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    lead_service.delete_contact(db, lead, contact)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/pipeline/summary", response_model=PipelineSummary)
 def pipeline_summary(db: Session = Depends(get_db)):
     return lead_service.pipeline_summary(db)
@@ -72,16 +91,29 @@ def pipeline_summary(db: Session = Depends(get_db)):
 # ---------- CRO agent actions ----------
 
 
+def _start_run(lead_id: int, task_type: str, handler: Handler, background: BackgroundTasks, db: Session) -> AgentTask:
+    lead = _lead_or_404(lead_id, db)
+    running = active_task(db, lead, task_type)
+    if running:
+        return running  # a double click must not start (and pay for) a second run
+    try:
+        task = queue_task(db, lead, task_type, get_settings().daily_agent_run_limit)
+    except DailyLimitReached as e:
+        raise HTTPException(status_code=429, detail=str(e)) from e
+    background.add_task(execute_task, task.id, handler)
+    return task
+
+
 @router.post("/leads/{lead_id}/research", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
 def research_lead(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Start research + fit scoring. Returns an agent task; poll /agent-tasks/{id} for the result."""
-    lead = _lead_or_404(lead_id, db)
-    try:
-        task = queue_research(db, lead, get_settings().daily_agent_run_limit)
-    except DailyLimitReached as e:
-        raise HTTPException(status_code=429, detail=str(e)) from e
-    background.add_task(execute_research_task, task.id)
-    return task
+    return _start_run(lead_id, "lead_research", run_research, background, db)
+
+
+@router.post("/leads/{lead_id}/score", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def score_lead(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Re-score the fit from notes, activity and the last brief. No web search."""
+    return _start_run(lead_id, "lead_score", run_score, background, db)
 
 
 @router.get("/leads/{lead_id}/research", response_model=list[ResearchOut])

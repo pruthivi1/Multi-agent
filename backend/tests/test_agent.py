@@ -49,7 +49,8 @@ def test_research_success_saves_brief_and_drops_fake_sources(client, monkeypatch
 
     detail = client.get(f"/api/v1/sales/leads/{lead['id']}").json()
     assert detail["fit_score"] == 82
-    assert detail["stage"] == "researched"
+    assert detail["stage"] == "new"  # research scores a lead but never moves it
+    assert detail["latest_research_task"]["status"] == "succeeded"
     brief = detail["latest_research"]
     assert brief["pain_points"][0]["source_url"] == "https://acme.test/"
     assert brief["pain_points"][1]["source_url"] is None  # URL we never fetched is removed

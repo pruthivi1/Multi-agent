@@ -17,17 +17,22 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  Target,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useSales } from '../../context/salesContext';
 
 export default function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const { unreadNotificationsCount } = useApp();
+  const { summary } = useSales();
 
   const navItems = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/ai-assistant', label: 'AI Assistant', icon: Sparkles },
     { path: '/strategy', label: 'Strategy & Growth', icon: TrendingUp },
+    // Badge: leads with no contact for 3 or more days.
+    { path: '/sales', label: 'Sales (CRO)', icon: Target, badge: summary?.stale_leads },
     { path: '/product', label: 'Product & R&D', icon: Package },
     { path: '/marketing', label: 'Marketing', icon: Megaphone },
     { path: '/operations', label: 'Operations & People', icon: Users },

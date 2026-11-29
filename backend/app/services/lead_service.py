@@ -1,11 +1,15 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Interaction, Lead, LeadContact, LeadStage
+from app.models import AgentTask, AgentTaskStatus, Interaction, Lead, LeadContact, LeadStage
 from app.models.sales import OPEN_STAGES
+from app.schemas.agent import AgentTaskOut
+from app.schemas.common import to_utc
 from app.schemas.lead import (
+    ContactIn,
+    FitAssessment,
     InteractionIn,
     LeadCreate,
     LeadDetail,
@@ -20,17 +24,10 @@ from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit
 STALE_AFTER_DAYS = 3
 
 
-def _as_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    # SQLite returns naive datetimes; treat them as UTC.
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
 def _staleness(lead: Lead) -> tuple[int | None, bool]:
     if lead.stage not in OPEN_STAGES:
         return None, False
-    reference = _as_utc(lead.last_contact_at) or _as_utc(lead.created_at)
+    reference = to_utc(lead.last_contact_at or lead.created_at)
     days = (datetime.now(timezone.utc) - reference).days
     return days, days >= STALE_AFTER_DAYS
 
@@ -41,13 +38,40 @@ def to_out(lead: Lead) -> LeadOut:
     return out
 
 
-def to_detail(lead: Lead) -> LeadDetail:
+def _latest_task(db: Session, lead: Lead, task_type: str, status: AgentTaskStatus | None = None) -> AgentTask | None:
+    q = select(AgentTask).where(AgentTask.lead_id == lead.id, AgentTask.task_type == task_type)
+    if status:
+        q = q.where(AgentTask.status == status)
+    return db.scalar(q.order_by(AgentTask.id.desc()).limit(1))
+
+
+def _fit(db: Session, lead: Lead) -> FitAssessment | None:
+    """Whichever is newer: the latest research brief or the latest re-score."""
+    found = []
+    brief = lead.research[0] if lead.research else None
+    if brief and brief.fit_score is not None:
+        found.append(FitAssessment(score=brief.fit_score, reasons=brief.fit_reasons or [], unknowns=brief.unknowns or [],
+                                   model_used=brief.model_used, assessed_at=brief.created_at, from_task="research"))
+    task = _latest_task(db, lead, "lead_score", AgentTaskStatus.succeeded)
+    if task and task.output:
+        found.append(FitAssessment(score=task.output["fit_score"], reasons=task.output["fit_reasons"],
+                                   unknowns=task.output.get("unknowns") or [], model_used=task.model_used,
+                                   assessed_at=task.finished_at, from_task="score"))
+    return max(found, key=lambda f: f.assessed_at) if found else None
+
+
+def to_detail(db: Session, lead: Lead) -> LeadDetail:
     base = to_out(lead).model_dump()
+    research_task = _latest_task(db, lead, "lead_research")
+    score_task = _latest_task(db, lead, "lead_score")
     return LeadDetail(
         **base,
         contacts=lead.contacts,
         interactions=lead.interactions,
         latest_research=ResearchOut.model_validate(lead.research[0]) if lead.research else None,
+        fit=_fit(db, lead),
+        latest_research_task=AgentTaskOut.model_validate(research_task) if research_task else None,
+        latest_score_task=AgentTaskOut.model_validate(score_task) if score_task else None,
     )
 
 
@@ -84,6 +108,8 @@ def update_lead(db: Session, lead: Lead, data: LeadUpdate) -> Lead:
     old_stage = lead.stage
     for field, value in changes.items():
         setattr(lead, field, value)
+    if old_stage == LeadStage.lost and lead.stage != LeadStage.lost:
+        lead.lost_reason = None  # a reopened deal is no longer lost
     details = {"fields": sorted(changes)}
     if "stage" in changes and changes["stage"] != old_stage:
         details["stage"] = {"from": old_stage.value, "to": lead.stage.value}
@@ -96,23 +122,41 @@ def update_lead(db: Session, lead: Lead, data: LeadUpdate) -> Lead:
 def delete_lead(db: Session, lead: Lead) -> None:
     audit(db, actor="founder", action="lead.deleted", entity_type="lead", entity_id=lead.id,
           details={"company_name": lead.company_name})
+    # Keep the run history, but unlink it: SQLite doesn't enforce SET NULL by default and can give
+    # the next lead this id, which would then show this lead's research runs.
+    db.execute(update(AgentTask).where(AgentTask.lead_id == lead.id).values(lead_id=None))
     db.delete(lead)
     db.commit()
 
 
 def add_interaction(db: Session, lead: Lead, data: InteractionIn) -> Interaction:
-    when = data.occurred_at or datetime.now(timezone.utc)
+    when = to_utc(data.occurred_at or datetime.now(timezone.utc))
     item = Interaction(lead_id=lead.id, type=data.type, summary=data.summary, occurred_at=when)
     db.add(item)
     if data.type != "note":
-        current = _as_utc(lead.last_contact_at)
-        if current is None or _as_utc(when) > current:
+        if lead.last_contact_at is None or when > to_utc(lead.last_contact_at):
             lead.last_contact_at = when
     audit(db, actor="founder", action="interaction.logged", entity_type="lead", entity_id=lead.id,
           details={"type": data.type})
     db.commit()
     db.refresh(item)
     return item
+
+
+def add_contact(db: Session, lead: Lead, data: ContactIn) -> LeadContact:
+    contact = LeadContact(**data.model_dump())
+    lead.contacts.append(contact)
+    audit(db, actor="founder", action="contact.added", entity_type="lead", entity_id=lead.id)
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
+def delete_contact(db: Session, lead: Lead, contact: LeadContact) -> None:
+    audit(db, actor="founder", action="contact.deleted", entity_type="lead", entity_id=lead.id,
+          details={"contact_id": contact.id})
+    lead.contacts.remove(contact)  # delete-orphan removes the row
+    db.commit()
 
 
 def pipeline_summary(db: Session) -> PipelineSummary:

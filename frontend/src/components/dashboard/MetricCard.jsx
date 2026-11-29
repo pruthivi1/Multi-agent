@@ -1,6 +1,6 @@
 // src/components/dashboard/MetricCard.jsx
 import React from 'react';
-import { Rocket, Wallet, CheckCircle2, TrendingUp } from 'lucide-react';
+import { Rocket, Wallet, CheckCircle2, TrendingUp, Target } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 const iconMap = {
@@ -8,6 +8,7 @@ const iconMap = {
   Wallet,
   CheckCircle2,
   TrendingUp,
+  Target,
 };
 
 export const sparklineColors = {
@@ -29,6 +30,7 @@ export default function MetricCard({ kpi, onClick }) {
       else if (kpi.id === 'monthly-revenue') navigate('/finance');
       else if (kpi.id === 'tasks-today') navigate('/operations');
       else if (kpi.id === 'growth-rate') navigate('/reports');
+      else if (kpi.id === 'pipeline-value') navigate('/sales');
     }
   };
 
@@ -52,29 +54,31 @@ export default function MetricCard({ kpi, onClick }) {
         <div className="metric-value-wrap">
           <span className="metric-value">{kpi.value}</span>
           <span className={`metric-trend ${kpi.trendColor}`}>
-            ↑ {kpi.change}
+            {kpi.trend === 'up' && '↑ '}{kpi.change}
           </span>
         </div>
 
-        {/* Crisp vector sparkline */}
-        <div className="metric-sparkline-wrap">
-          <svg viewBox="0 0 100 40" width="100%" height="100%" fill="none">
-            <path
-              d={
-                kpi.trendColor === 'purple'
-                  ? 'M0,32 Q25,35 45,20 T75,18 T100,6'
-                  : kpi.trendColor === 'green'
-                  ? 'M0,34 Q20,38 40,25 T70,22 T100,8'
-                  : kpi.trendColor === 'orange'
-                  ? 'M0,30 Q25,36 50,22 T80,24 T100,5'
-                  : 'M0,32 Q25,32 50,20 T80,18 T100,6'
-              }
-              stroke={sparklineColors[kpi.trendColor] || '#6366F1'}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </div>
+        {/* Crisp vector sparkline, only for cards that come with history */}
+        {kpi.sparklineData && (
+          <div className="metric-sparkline-wrap">
+            <svg viewBox="0 0 100 40" width="100%" height="100%" fill="none">
+              <path
+                d={
+                  kpi.trendColor === 'purple'
+                    ? 'M0,32 Q25,35 45,20 T75,18 T100,6'
+                    : kpi.trendColor === 'green'
+                    ? 'M0,34 Q20,38 40,25 T70,22 T100,8'
+                    : kpi.trendColor === 'orange'
+                    ? 'M0,30 Q25,36 50,22 T80,24 T100,5'
+                    : 'M0,32 Q25,32 50,20 T80,18 T100,6'
+                }
+                stroke={sparklineColors[kpi.trendColor] || '#6366F1'}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+        )}
       </div>
     </div>
   );

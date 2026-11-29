@@ -1,0 +1,52 @@
+// Shared constants and formatting for the Sales screens.
+
+// Must match LeadStage in backend/app/models/sales.py.
+export const STAGES = [
+  { id: 'new', label: 'New', color: '#6366F1' },
+  { id: 'qualified', label: 'Qualified', color: '#8B5CF6' },
+  { id: 'discovery', label: 'Discovery', color: '#06B6D4' },
+  { id: 'proposal_sent', label: 'Proposal Sent', color: '#0284C7' },
+  { id: 'negotiation', label: 'Negotiation', color: '#F59E0B' },
+  { id: 'won', label: 'Won', color: '#10B981' },
+  { id: 'lost', label: 'Lost', color: '#94A3B8' },
+];
+
+export const stageLabel = (id) => STAGES.find((s) => s.id === id)?.label ?? id;
+
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+export const formatINR = (value) => (value === null || value === undefined ? 'No value set' : inr.format(value));
+
+export const formatDateTime = (iso) =>
+  new Date(iso).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+// Empty for won and lost leads: the API sends no day count for them.
+export function contactAge(lead) {
+  const days = lead.days_since_contact;
+  if (days === null || days === undefined) return '';
+  if (!lead.last_contact_at) return `Never contacted · added ${days < 1 ? 'today' : `${days}d ago`}`;
+  return days < 1 ? 'Contacted in the last day' : `Last contact ${days}d ago`;
+}
+
+// Only ever link to web addresses: these values come from forms and web search results.
+export function externalUrl(value) {
+  const text = (value || '').trim();
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^[\w-]+(\.[\w-]+)+([/?#]\S*)?$/.test(text)) return `https://${text}`;
+  return null;
+}
+
+export function errorText(error) {
+  if (!error?.status) return "Can't reach the backend. Check that it is running on port 8000.";
+  // FastAPI sends a list of problems for invalid input (422) and a string otherwise.
+  if (Array.isArray(error.message)) {
+    return error.message.map((m) => `${m.loc?.at(-1) ?? 'input'}: ${m.msg}`).join('. ');
+  }
+  return String(error.message);
+}

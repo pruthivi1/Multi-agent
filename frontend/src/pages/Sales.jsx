@@ -1,0 +1,169 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Plus, Search } from 'lucide-react';
+import LeadCard from '../components/sales/LeadCard';
+import LeadFormModal from '../components/sales/LeadFormModal';
+import LostReasonModal from '../components/sales/LostReasonModal';
+import { STAGES, errorText, formatINR, stageLabel } from '../components/sales/salesUtils';
+import { useApp } from '../context/AppContext';
+import { useSales } from '../context/salesContext';
+import { salesService } from '../services/salesService';
+import '../components/sales/sales.css';
+
+export default function Sales() {
+  const [leads, setLeads] = useState(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [losing, setLosing] = useState(null); // lead waiting for a lost reason
+  const [dropStage, setDropStage] = useState(null);
+  const { summary, refreshSummary } = useSales();
+  const { addToast } = useApp();
+  const navigate = useNavigate();
+
+  const load = useCallback(
+    () =>
+      salesService.listLeads().then(
+        (data) => {
+          setLeads(data);
+          setError('');
+        },
+        (e) => setError(errorText(e)),
+      ),
+    [],
+  );
+
+  const reload = useCallback(() => {
+    load();
+    refreshSummary();
+  }, [load, refreshSummary]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const move = (lead, stage, lostReason) => {
+    if (stage === lead.stage) return;
+    if (stage === 'lost' && !lostReason) {
+      setLosing(lead);
+      return;
+    }
+    // Show the move at once; reload() puts the card back if the server refuses.
+    setLeads((list) => list.map((l) => (l.id === lead.id ? { ...l, stage } : l)));
+    const patch = lostReason ? { stage, lost_reason: lostReason } : { stage };
+    salesService
+      .updateLead(lead.id, patch)
+      .then(
+        () => addToast(`${lead.company_name} moved to ${stageLabel(stage)}`, 'success'),
+        (e) => addToast(errorText(e), 'warning'),
+      )
+      .finally(reload);
+  };
+
+  const drop = (stage) => (e) => {
+    e.preventDefault();
+    setDropStage(null);
+    const id = Number(e.dataTransfer.getData('text/plain'));
+    const lead = leads.find((l) => l.id === id);
+    if (lead) move(lead, stage);
+  };
+
+  const search = query.trim().toLowerCase();
+  const visible = (leads ?? []).filter((l) =>
+    `${l.company_name} ${l.contact_name ?? ''}`.toLowerCase().includes(search),
+  );
+
+  return (
+    <div className="page-container">
+      <div className="sales-header">
+        <div>
+          <h1>Sales Pipeline</h1>
+          <p>
+            {summary
+              ? `${formatINR(summary.open_pipeline_value_inr)} open across ${summary.open_leads} leads · ${summary.stale_leads} need follow-up`
+              : 'Drag a card, or use its menu, to move a lead to another stage'}
+          </p>
+        </div>
+        <div className="sales-header-actions">
+          <label className="sales-search">
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="Search company or contact"
+              aria-label="Search leads"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <button type="button" className="ai-action-btn sales-primary" onClick={() => setAdding(true)}>
+            <Plus size={16} /> Add lead
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="sales-error sales-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="sales-btn" onClick={reload}>Try again</button>
+        </div>
+      )}
+      {!leads && !error && <p className="sales-muted">Loading leads…</p>}
+
+      {leads && (
+        <div className="kanban">
+          {STAGES.map((stage) => {
+            const cards = visible.filter((l) => l.stage === stage.id);
+            const total = cards.reduce((sum, l) => sum + (l.deal_value_inr ?? 0), 0);
+            return (
+              <section
+                key={stage.id}
+                className={`kanban-column${dropStage === stage.id ? ' drop-target' : ''}`}
+                style={{ borderTopColor: stage.color }}
+                aria-label={stage.label}
+                // The HTML spec wants both events cancelled before an element accepts a drop.
+                onDragEnter={(e) => e.preventDefault()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropStage(stage.id);
+                }}
+                onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDropStage(null)}
+                onDrop={drop(stage.id)}
+              >
+                <header className="kanban-column-header">
+                  <h2>{stage.label} <span>{cards.length}</span></h2>
+                  <small>{formatINR(total)}</small>
+                </header>
+                {cards.map((lead) => (
+                  <LeadCard key={lead.id} lead={lead} onMove={move} />
+                ))}
+                {cards.length === 0 && <p className="kanban-empty">{search ? 'No match' : 'No leads'}</p>}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {adding && (
+        <LeadFormModal
+          onClose={() => setAdding(false)}
+          onSaved={(lead) => {
+            setAdding(false);
+            refreshSummary();
+            addToast(`${lead.company_name} added`, 'success');
+            navigate(`/sales/leads/${lead.id}`);
+          }}
+        />
+      )}
+      {losing && (
+        <LostReasonModal
+          companyName={losing.company_name}
+          onClose={() => setLosing(null)}
+          onConfirm={(reason) => {
+            setLosing(null);
+            move(losing, 'lost', reason);
+          }}
+        />
+      )}
+    </div>
+  );
+}

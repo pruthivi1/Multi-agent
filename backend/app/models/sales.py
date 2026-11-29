@@ -10,8 +10,7 @@ from app.models.workspace import utcnow
 
 class LeadStage(str, enum.Enum):
     new = "new"
-    researched = "researched"
-    contacted = "contacted"
+    qualified = "qualified"
     discovery = "discovery"
     proposal_sent = "proposal_sent"
     negotiation = "negotiation"
@@ -92,6 +91,11 @@ class LeadResearch(Base):
     fit_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fit_reasons: Mapped[list] = mapped_column(JSON, default=list)
     sources: Mapped[list] = mapped_column(JSON, default=list)
+    # Added after the first version, so older rows hold NULL here (see core/database.py).
+    summary_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    company_size: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    decision_makers: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    unknowns: Mapped[list | None] = mapped_column(JSON, nullable=True)
     model_used: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

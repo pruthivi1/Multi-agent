@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
+from app.agent.runs import fail_interrupted_tasks
 from app.api import health, sales, workspace
 from app.core.config import get_settings
 from app.core.database import SessionLocal, init_db
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
     init_db()
     with SessionLocal() as db:
         get_workspace(db)  # make sure the default workspace exists
+        fail_interrupted_tasks(db)
     yield
 
 

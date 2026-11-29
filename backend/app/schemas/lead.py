@@ -1,9 +1,11 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.sales import LeadStage
+from app.schemas.agent import AgentTaskOut
+from app.schemas.common import UtcDatetime
 
 
 class ContactIn(BaseModel):
@@ -43,6 +45,14 @@ class LeadUpdate(BaseModel):
     notes: str | None = None
     lost_reason: str | None = None
 
+    @field_validator("company_name", "stage")
+    @classmethod
+    def _not_null(cls, value):
+        # Runs only for fields that were sent: leaving one out is fine, sending null is not.
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
 
 class LeadOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -59,11 +69,11 @@ class LeadOut(BaseModel):
     fit_score: int | None
     notes: str | None
     lost_reason: str | None
-    last_contact_at: datetime | None
+    last_contact_at: UtcDatetime | None
     days_since_contact: int | None = None
     is_stale: bool = False
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 class InteractionIn(BaseModel):
@@ -77,7 +87,7 @@ class InteractionOut(BaseModel):
     id: int
     type: str
     summary: str
-    occurred_at: datetime
+    occurred_at: UtcDatetime
 
 
 class ResearchOut(BaseModel):
@@ -91,14 +101,44 @@ class ResearchOut(BaseModel):
     fit_score: int | None
     fit_reasons: list
     sources: list
+    summary_sources: list = []
+    company_size: dict | None = None
+    decision_makers: list = []
+    unknowns: list = []
     model_used: str | None
-    created_at: datetime
+    created_at: UtcDatetime
+
+    @field_validator("summary_sources", "decision_makers", "unknowns", mode="before")
+    @classmethod
+    def _older_rows(cls, value):
+        return value or []
+
+    @field_validator("tech_stack", mode="before")
+    @classmethod
+    def _tech_items(cls, value):
+        # Older briefs stored plain names.
+        return [{"name": t, "source_url": None} if isinstance(t, str) else t for t in value or []]
+
+
+class FitAssessment(BaseModel):
+    """The newest fit score with its reasons, from a research run or a re-score."""
+
+    score: int
+    reasons: list[str]
+    unknowns: list[str] = []
+    model_used: str | None
+    assessed_at: UtcDatetime
+    from_task: Literal["research", "score"]
 
 
 class LeadDetail(LeadOut):
     contacts: list[ContactOut] = []
     interactions: list[InteractionOut] = []
     latest_research: ResearchOut | None = None
+    fit: FitAssessment | None = None
+    # The newest runs, so the UI can resume a running one or show why it failed.
+    latest_research_task: AgentTaskOut | None = None
+    latest_score_task: AgentTaskOut | None = None
 
 
 class StageSummary(BaseModel):

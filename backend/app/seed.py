@@ -21,9 +21,9 @@ SAMPLES = [
     # company, industry, source, stage, value, days since contact, notes
     ("Sample: GreenCart Grocers", "Retail", "Referral", LeadStage.new, 250000, None, "Wants an ordering app for 12 stores."),
     ("Sample: MedLink Clinics", "Healthcare", "LinkedIn", LeadStage.new, 400000, None, "Patient booking portal; asked about data privacy."),
-    ("Sample: Skyline Realty", "Real estate", "Website form", LeadStage.researched, 180000, None, "Property listing site redesign."),
-    ("Sample: EduSpark Academy", "EdTech", "Tech Expo 2026", LeadStage.contacted, 300000, 5, "LMS for 2,000 students; budget approved for Q1."),
-    ("Sample: FreshBite Foods", "Food delivery", "Cold outreach", LeadStage.contacted, 150000, 1, "Delivery tracking dashboard."),
+    ("Sample: Skyline Realty", "Real estate", "Website form", LeadStage.qualified, 180000, None, "Property listing site redesign."),
+    ("Sample: EduSpark Academy", "EdTech", "Tech Expo 2026", LeadStage.qualified, 300000, 5, "LMS for 2,000 students; budget approved for Q1."),
+    ("Sample: FreshBite Foods", "Food delivery", "Cold outreach", LeadStage.qualified, 150000, 1, "Delivery tracking dashboard."),
     ("Sample: Nimbus Logistics", "Logistics", "Referral", LeadStage.discovery, 500000, 2, "Fleet tracking; comparing us with a larger agency."),
     ("Sample: Craftly Studios", "Design", "Instagram", LeadStage.proposal_sent, 120000, 4, "Portfolio site + booking. Said our quote is a bit high."),
     ("Sample: FinWise Advisors", "Finance", "LinkedIn", LeadStage.negotiation, 350000, 1, "Client dashboard; wants a 2-month timeline."),

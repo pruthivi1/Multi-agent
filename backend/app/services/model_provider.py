@@ -23,6 +23,8 @@ from app.core.config import Settings, get_settings
 log = logging.getLogger(__name__)
 
 TIMEOUT = httpx.Timeout(180.0, connect=5.0)
+# A large model on a laptop can need several minutes for one research brief.
+LOCAL_TIMEOUT = httpx.Timeout(600.0, connect=5.0)
 
 
 class ProviderUnavailable(Exception):
@@ -33,10 +35,23 @@ class AllProvidersFailed(Exception):
     pass
 
 
+class InvalidModelOutput(AllProvidersFailed):
+    """No provider gave a usable answer, and at least one replied with something unreadable.
+    Asking again may work, unlike when every provider is down."""
+
+
 @dataclass
 class ModelResult:
     data: dict
     model: str  # e.g. "ollama:qwen3:4b"
+    usage: dict | None = None  # {"input_tokens", "output_tokens"}, if the provider reports them
+    skipped: list[str] | None = None  # providers tried first that didn't answer
+
+
+def _usage(reported: dict | None, input_key: str, output_key: str) -> dict | None:
+    reported = reported or {}
+    found = {"input_tokens": reported.get(input_key), "output_tokens": reported.get(output_key)}
+    return {k: v for k, v in found.items() if v is not None} or None
 
 
 def _parse_json(text: str) -> dict:
@@ -49,6 +64,11 @@ def _parse_json(text: str) -> dict:
     if start == -1 or end == -1:
         raise ValueError("No JSON object in model output")
     return json.loads(text[start : end + 1])
+
+
+def _too_slow(who: str) -> str:
+    return (f"{who} did not finish within {LOCAL_TIMEOUT.read / 60:.0f} minutes. "
+            "Try a smaller model or one that fits on your GPU.")
 
 
 class OllamaProvider:
@@ -71,12 +91,16 @@ class OllamaProvider:
             "options": {"temperature": 0.2, "num_ctx": self.num_ctx},
         }
         try:
-            r = httpx.post(f"{self.url}/api/chat", json=body, timeout=TIMEOUT)
+            r = httpx.post(f"{self.url}/api/chat", json=body, timeout=LOCAL_TIMEOUT)
+        except httpx.ReadTimeout as e:
+            raise ProviderUnavailable(_too_slow("Ollama")) from e
         except httpx.HTTPError as e:
             raise ProviderUnavailable(f"Ollama not reachable at {self.url}: {e}") from e
         if r.status_code != 200:
             raise ProviderUnavailable(f"Ollama returned {r.status_code}: {r.text[:200]}")
-        return ModelResult(_parse_json(r.json()["message"]["content"]), f"ollama:{self.model}")
+        reply = r.json()
+        return ModelResult(_parse_json(reply["message"]["content"]), f"ollama:{self.model}",
+                           _usage(reply, "prompt_eval_count", "eval_count"))
 
     def ping(self) -> bool:
         try:
@@ -109,14 +133,29 @@ class LocalOpenAIProvider:
             "stream": False,
         }
         try:
-            r = httpx.post(f"{self.url}/chat/completions", json=body, timeout=TIMEOUT, headers=self._headers())
+            r = httpx.post(f"{self.url}/chat/completions", json=body, timeout=LOCAL_TIMEOUT, headers=self._headers())
+        except httpx.ReadTimeout as e:
+            raise ProviderUnavailable(_too_slow("The local model")) from e
         except httpx.HTTPError as e:
             raise ProviderUnavailable(f"Local AI server not reachable at {self.url} (is LM Studio's server on?): {e}") from e
         if r.status_code == 429:
             raise ProviderUnavailable("Local AI server rate limit reached (429)")
         if r.status_code != 200:
             raise ProviderUnavailable(f"Local AI server returned {r.status_code}: {r.text[:200]}")
-        return ModelResult(_parse_json(r.json()["choices"][0]["message"]["content"]), f"local:{self.model}")
+        reply = r.json()
+        choice = reply["choices"][0]
+        try:
+            data = _parse_json(choice["message"]["content"] or "")
+        except ValueError:
+            if choice.get("finish_reason") != "length":
+                raise
+            # Asking again would be cut off in the same place.
+            raise ProviderUnavailable(
+                "The local model ran out of room before finishing. In LM Studio, reload it with a "
+                "context length of 16384 or more."
+            ) from None
+        return ModelResult(data, f"local:{self.model}",
+                           _usage(reply.get("usage"), "prompt_tokens", "completion_tokens"))
 
     def ping(self) -> bool:
         try:
@@ -151,7 +190,9 @@ class GroqProvider:
             raise ProviderUnavailable("Groq free-tier limit reached (429)")
         if r.status_code != 200:
             raise ProviderUnavailable(f"Groq returned {r.status_code}: {r.text[:200]}")
-        return ModelResult(_parse_json(r.json()["choices"][0]["message"]["content"]), f"groq:{self.model}")
+        reply = r.json()
+        return ModelResult(_parse_json(reply["choices"][0]["message"]["content"]), f"groq:{self.model}",
+                           _usage(reply.get("usage"), "prompt_tokens", "completion_tokens"))
 
 
 class GeminiProvider:
@@ -178,8 +219,10 @@ class GeminiProvider:
             raise ProviderUnavailable("Gemini free-tier limit reached (429)")
         if r.status_code != 200:
             raise ProviderUnavailable(f"Gemini returned {r.status_code}: {r.text[:200]}")
-        parts = r.json()["candidates"][0]["content"]["parts"]
-        return ModelResult(_parse_json("".join(p.get("text", "") for p in parts)), f"gemini:{self.model}")
+        reply = r.json()
+        parts = reply["candidates"][0]["content"]["parts"]
+        return ModelResult(_parse_json("".join(p.get("text", "") for p in parts)), f"gemini:{self.model}",
+                           _usage(reply.get("usageMetadata"), "promptTokenCount", "candidatesTokenCount"))
 
 
 PROVIDERS = {
@@ -199,13 +242,16 @@ class ModelChain:
         return [p.name for p in self.providers if p.configured()]
 
     def complete_json(self, system: str, user: str) -> ModelResult:
-        errors = []
+        errors, bad_output = [], False
         for p in self.providers:
             if not p.configured():
                 continue
             try:
-                return p.complete_json(system, user)
-            except (ProviderUnavailable, ValueError, KeyError) as e:
+                result = p.complete_json(system, user)
+                result.skipped = [e[:200] for e in errors] or None
+                return result
+            except (ProviderUnavailable, ValueError, KeyError, IndexError) as e:
+                bad_output = bad_output or not isinstance(e, ProviderUnavailable)
                 log.warning("Provider %s failed: %s", p.name, e)
                 errors.append(f"{p.name}: {e}")
         if not errors:
@@ -213,7 +259,8 @@ class ModelChain:
                 "No AI provider is configured. Set LOCAL_AI_MODEL (LM Studio) or OLLAMA_MODEL, "
                 "or add a Groq/Gemini key in .env."
             )
-        raise AllProvidersFailed("All AI providers failed. " + " | ".join(errors))
+        failure = InvalidModelOutput if bad_output else AllProvidersFailed
+        raise failure("All AI providers failed. " + " | ".join(errors))
 
 
 def get_model_chain(heavy: bool = False) -> ModelChain:
