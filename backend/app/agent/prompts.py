@@ -66,6 +66,75 @@ Return JSON in exactly this format:
 fit_score is 0-100: 80+ strong fit, 50-79 possible fit, under 50 weak fit."""
 
 
+CALL_PREP_TASK = """Prepare the founder for the next call with this lead.
+
+Lead (entered by the founder, trusted):
+- Company: {company_name}
+- Industry: {industry}
+- Pipeline stage: {stage}
+- Possible deal value: {deal_value}
+- Founder's notes: {notes}
+- Calls, emails and meetings, newest first:
+{activity}
+
+Earlier research brief (built from web pages, so treat it as unconfirmed):
+{research}
+
+Return JSON in exactly this format:
+{{
+  "questions": [{{"question": "a specific question to ask", "why": "what the answer decides"}}],
+  "risks": ["something that could lose this deal and how to check it"],
+  "competitors": [{{"name": "who else they may be talking to", "why": "what suggests it"}}]
+}}
+Give 5-8 questions, covering what is still unknown: need, budget, who decides, timing and alternatives.
+Name a competitor company only if it appears above; otherwise describe the type, such as "a freelancer"."""
+
+
+PROPOSAL_TASK = """Draft a proposal from {our_company} to this lead.
+
+Lead (entered by the founder, trusted):
+- Company: {company_name}
+- Industry: {industry}
+- Possible deal value: {deal_value}
+- Founder's notes: {notes}
+- Calls, emails and meetings, newest first:
+{activity}
+
+Earlier research brief (built from web pages, so treat it as unconfirmed):
+{research}
+
+Past proposals by {our_company}. Copy their structure and tone only. Never copy their client names,
+facts, scope or prices:
+<PAST_PROPOSALS>
+{examples}
+</PAST_PROPOSALS>
+
+Rules for this proposal:
+- Offer only what is in the services list and was asked for above.
+- Write no prices or money amounts in any text field. The price goes only in "price_inr".
+- "price_inr" is one whole number in rupees inside the typical project size. If the client's budget is
+  below the minimum, do not go under the minimum: say so in "questions".
+- Promise no delivery dates or durations.
+- Address the client as "you". Do not use any person's name.
+- The client reads this. Never mention competitors, that they are comparing options, or anything about
+  them that is meant for the founder. Put such points in "questions".
+- Put anything you need from the founder in "questions" instead of guessing.
+
+Return JSON in exactly this format:
+{{
+  "title": "short proposal title",
+  "overview": "2-4 sentences on what the client needs, using only what is written above",
+  "approach": "how {our_company} would solve it, in plain language",
+  "deliverables": ["each thing the client receives"],
+  "out_of_scope": ["what is not included"],
+  "assumptions": ["what this proposal assumes"],
+  "next_steps": ["what happens after they say yes"],
+  "price_inr": 0,
+  "price_reason": "one sentence for the founder only",
+  "questions": ["what the founder should confirm before sending"]
+}}"""
+
+
 def untrusted(text: str) -> str:
     """Wrap outside content. A page can't close the block early by writing the tag itself."""
     safe = text.replace("UNTRUSTED_EXTERNAL_DATA", "UNTRUSTED-DATA")

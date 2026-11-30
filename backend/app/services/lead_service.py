@@ -1,13 +1,26 @@
 from datetime import datetime, timezone
 
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import AgentTask, AgentTaskStatus, Interaction, Lead, LeadContact, LeadStage
+from app.models import (
+    AgentTask,
+    AgentTaskStatus,
+    Approval,
+    ApprovalStatus,
+    Interaction,
+    Knowledge,
+    Lead,
+    LeadContact,
+    LeadStage,
+    Proposal,
+)
 from app.models.sales import OPEN_STAGES
 from app.schemas.agent import AgentTaskOut
 from app.schemas.common import to_utc
 from app.schemas.lead import (
+    CallPrepOut,
     ContactIn,
     FitAssessment,
     InteractionIn,
@@ -19,9 +32,17 @@ from app.schemas.lead import (
     ResearchOut,
     StageSummary,
 )
+from app.schemas.proposal import ProposalSummary
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit
 
 STALE_AFTER_DAYS = 3
+# LeadDetail field -> agent task type
+TASK_FIELDS = {
+    "latest_research_task": "lead_research",
+    "latest_score_task": "lead_score",
+    "latest_call_prep_task": "call_prep",
+    "latest_proposal_task": "proposal_draft",
+}
 
 
 def _staleness(lead: Lead) -> tuple[int | None, bool]:
@@ -60,18 +81,30 @@ def _fit(db: Session, lead: Lead) -> FitAssessment | None:
     return max(found, key=lambda f: f.assessed_at) if found else None
 
 
+def _call_prep(db: Session, lead: Lead) -> CallPrepOut | None:
+    task = _latest_task(db, lead, "call_prep", AgentTaskStatus.succeeded)
+    if not task or not task.output:
+        return None
+    return CallPrepOut(**task.output, model_used=task.model_used, created_at=task.finished_at)
+
+
 def to_detail(db: Session, lead: Lead) -> LeadDetail:
     base = to_out(lead).model_dump()
-    research_task = _latest_task(db, lead, "lead_research")
-    score_task = _latest_task(db, lead, "lead_score")
+    runs = {}
+    for field, task_type in TASK_FIELDS.items():
+        task = _latest_task(db, lead, task_type)
+        runs[field] = AgentTaskOut.model_validate(task) if task else None
+    # Queried afresh: a draft made in the background isn't in an already loaded relationship.
+    drafts = db.scalars(select(Proposal).where(Proposal.lead_id == lead.id).order_by(Proposal.version.desc()))
     return LeadDetail(
         **base,
         contacts=lead.contacts,
         interactions=lead.interactions,
         latest_research=ResearchOut.model_validate(lead.research[0]) if lead.research else None,
         fit=_fit(db, lead),
-        latest_research_task=AgentTaskOut.model_validate(research_task) if research_task else None,
-        latest_score_task=AgentTaskOut.model_validate(score_task) if score_task else None,
+        latest_call_prep=_call_prep(db, lead),
+        proposals=[ProposalSummary.model_validate(p) for p in drafts],
+        **runs,
     )
 
 
@@ -125,6 +158,10 @@ def delete_lead(db: Session, lead: Lead) -> None:
     # Keep the run history, but unlink it: SQLite doesn't enforce SET NULL by default and can give
     # the next lead this id, which would then show this lead's research runs.
     db.execute(update(AgentTask).where(AgentTask.lead_id == lead.id).values(lead_id=None))
+    db.execute(update(Knowledge).where(Knowledge.lead_id == lead.id).values(lead_id=None))
+    # Proposal ids get reused too, so their approvals have to go with them.
+    proposal_ids = list(db.scalars(select(Proposal.id).where(Proposal.lead_id == lead.id)))
+    db.execute(sql_delete(Approval).where(Approval.item_type == "proposal", Approval.item_id.in_(proposal_ids)))
     db.delete(lead)
     db.commit()
 
@@ -169,7 +206,10 @@ def pipeline_summary(db: Session) -> PipelineSummary:
     open_leads = [l for l in leads if l.stage in OPEN_STAGES]
     won = sum(1 for l in leads if l.stage == LeadStage.won)
     lost = sum(1 for l in leads if l.stage == LeadStage.lost)
+    pending = db.scalar(select(func.count()).select_from(Approval).where(
+        Approval.workspace_id == DEFAULT_WORKSPACE_ID, Approval.status == ApprovalStatus.pending))
     return PipelineSummary(
+        pending_approvals=pending or 0,
         stages=stages,
         open_pipeline_value_inr=sum(l.deal_value_inr or 0 for l in open_leads),
         open_leads=len(open_leads),

@@ -416,6 +416,169 @@
   max-width: 620px;
 }
 
+.call-prep > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* Proposals and approvals */
+.status-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 9999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+  background: #F1F5F9;
+  color: #475569;
+}
+.status-chip.draft,
+.status-chip.pending {
+  background: var(--warning-bg);
+  color: #92400E;
+}
+.status-chip.approved,
+.status-chip.accepted {
+  background: #ECFDF5;
+  color: #047857;
+}
+.status-chip.sent {
+  background: var(--primary-light);
+  color: #3730A3;
+}
+.status-chip.rejected {
+  background: var(--danger-bg);
+  color: #B91C1C;
+}
+
+.proposal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.proposal-grid h2.card-title-text,
+.review-card h2.card-title-text {
+  display: block;
+  margin-bottom: 6px;
+}
+.proposal-grid .card-header-row h2.card-title-text {
+  margin-bottom: 0;
+}
+.proposal-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+.proposal-price {
+  font-size: 18px;
+  font-weight: 800;
+  margin: 8px 0 4px;
+}
+.sales-form textarea.proposal-text {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.sales-form input[readonly],
+.sales-form textarea[readonly] {
+  background: #F8FAFC;
+}
+.sales-form-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.markdown {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.markdown h3 {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-main);
+  margin: 14px 0 4px;
+}
+.markdown p {
+  margin: 6px 0;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 20px;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+a.sales-btn {
+  text-decoration: none;
+}
+.sales-btn.selected {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.approval-card {
+  border-left: 4px solid #CBD5E1;
+}
+.approval-card.pending {
+  border-left-color: var(--primary);
+}
+.approval-card.approved {
+  border-left-color: #10B981;
+}
+.approval-card.rejected {
+  border-left-color: var(--danger);
+}
+.approval-card h2 {
+  font-size: 15px;
+  font-weight: 800;
+  margin: 8px 0 6px;
+  overflow-wrap: anywhere;
+}
+.approval-card h2 a {
+  color: var(--text-main);
+  text-decoration: none;
+}
+.approval-top,
+.approval-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.approval-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.past-proposals h2.card-title-text {
+  display: block;
+}
+.past-proposals details {
+  min-width: 0;
+}
+.past-proposals summary {
+  cursor: pointer;
+}
+
 .timeline {
   list-style: none;
   margin-top: 14px;
@@ -523,7 +686,8 @@
 }
 
 @media (max-width: 1100px) {
-  .lead-detail-grid {
+  .lead-detail-grid,
+  .proposal-grid {
     grid-template-columns: 1fr;
   }
 }

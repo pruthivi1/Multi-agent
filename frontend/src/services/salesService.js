@@ -12,9 +12,29 @@ export const salesService = {
   deleteContact: (id, contactId) => api.delete(`/sales/leads/${id}/contacts/${contactId}`),
   logInteraction: (id, body) => api.post(`/sales/leads/${id}/interactions`, body),
   pipelineSummary: () => api.get('/sales/pipeline/summary'),
+  activity: (limit) => api.get('/sales/activity', { params: { limit } }),
+
+  // Agent runs: each returns a task to poll.
   startResearch: (id) => api.post(`/sales/leads/${id}/research`),
   startScore: (id) => api.post(`/sales/leads/${id}/score`),
+  startCallPrep: (id) => api.post(`/sales/leads/${id}/call-prep`),
+  startProposal: (id) => api.post(`/sales/leads/${id}/proposal`),
   getTask: (taskId) => api.get(`/sales/agent-tasks/${taskId}`),
+
+  getProposal: (id) => api.get(`/sales/proposals/${id}`),
+  updateProposal: (id, patch) => api.patch(`/sales/proposals/${id}`, patch),
+  proposalPdf: (id) => api.post(`/sales/proposals/${id}/pdf`, null, { responseType: 'blob', timeout: 30000 }),
+  markSent: (id) => api.post(`/sales/proposals/${id}/sent`),
+  saveAsTemplate: (id) => api.post(`/sales/proposals/${id}/template`),
+
+  listApprovals: () => api.get('/approvals'),
+  approve: (approvalId, revision) => api.post(`/approvals/${approvalId}/approve`, { revision }),
+  reject: (approvalId, revision, note) => api.post(`/approvals/${approvalId}/reject`, { revision, note }),
+
+  listTemplates: () => api.get('/knowledge/proposals'),
+  addTemplate: (body) => api.post('/knowledge/proposals', body),
+  deleteTemplate: (id) => api.delete(`/knowledge/proposals/${id}`),
+
   getCompany: () => api.get('/workspace/settings'),
   saveCompany: (body) => api.put('/workspace/settings', body),
 };

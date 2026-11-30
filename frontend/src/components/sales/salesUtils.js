@@ -26,6 +26,22 @@ export const formatDateTime = (iso) =>
     minute: '2-digit',
   });
 
+export function timeAgo(iso) {
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (60 * 24))}d ago`;
+}
+
+export const PROPOSAL_STATUS = {
+  draft: 'Draft',
+  approved: 'Approved, ready to send',
+  sent: 'Sent',
+  accepted: 'Accepted',
+  rejected: 'Declined by client',
+};
+
 // Empty for won and lost leads: the API sends no day count for them.
 export function contactAge(lead) {
   const days = lead.days_since_contact;

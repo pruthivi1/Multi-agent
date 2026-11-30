@@ -25,6 +25,7 @@ import KnowledgeBase from './pages/KnowledgeBase';
 import Settings from './pages/Settings';
 import Sales from './pages/Sales';
 import LeadDetail from './pages/LeadDetail';
+import ProposalEditor from './pages/ProposalEditor';
 
 export default function App() {
   return (
@@ -48,6 +49,7 @@ export default function App() {
                   <Route path="/strategy" element={<Strategy />} />
                   <Route path="/sales" element={<Sales />} />
                   <Route path="/sales/leads/:id" element={<LeadDetail />} />
+                  <Route path="/sales/proposals/:id" element={<ProposalEditor />} />
                   <Route path="/product" element={<ProductResearch />} />
                   <Route path="/marketing" element={<Marketing />} />
                   <Route path="/operations" element={<Operations />} />

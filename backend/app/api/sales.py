@@ -1,6 +1,8 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.agent.call_prep import run_call_prep
+from app.agent.proposal import run_proposal
 from app.agent.research import run_research
 from app.agent.runs import DailyLimitReached, Handler, active_task, execute_task, queue_task
 from app.agent.scoring import run_score
@@ -20,8 +22,9 @@ from app.schemas.lead import (
     PipelineSummary,
     ResearchOut,
 )
-from app.services import lead_service
-from app.services.workspace_service import DEFAULT_WORKSPACE_ID
+from app.schemas.proposal import ActivityItem
+from app.services import activity_service, lead_service
+from app.services.workspace_service import DEFAULT_WORKSPACE_ID, get_workspace
 
 router = APIRouter(prefix="/sales", tags=["sales (CRO agent)"])
 
@@ -114,6 +117,27 @@ def research_lead(lead_id: int, background: BackgroundTasks, db: Session = Depen
 def score_lead(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Re-score the fit from notes, activity and the last brief. No web search."""
     return _start_run(lead_id, "lead_score", run_score, background, db)
+
+
+@router.post("/leads/{lead_id}/call-prep", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def call_prep(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Questions to ask, risks to probe and likely competitors."""
+    return _start_run(lead_id, "call_prep", run_call_prep, background, db)
+
+
+@router.post("/leads/{lead_id}/proposal", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def draft_proposal(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Draft a new proposal version and put it in Approvals."""
+    _lead_or_404(lead_id, db)
+    if not (get_workspace(db).settings or {}).get("services"):
+        raise HTTPException(status_code=409, detail="Add your services in Settings → Company & Sales first, "
+                                                    "so the proposal only offers what you do.")
+    return _start_run(lead_id, "proposal_draft", run_proposal, background, db)
+
+
+@router.get("/activity", response_model=list[ActivityItem])
+def recent_activity(limit: int = Query(default=6, ge=1, le=30), db: Session = Depends(get_db)):
+    return activity_service.recent(db, limit)
 
 
 @router.get("/leads/{lead_id}/research", response_model=list[ResearchOut])

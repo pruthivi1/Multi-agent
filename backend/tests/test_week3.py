@@ -220,7 +220,7 @@ def test_token_counts_are_read_from_replies(monkeypatch):
 
 
 @pytest.mark.parametrize("failure, expected", [
-    (httpx.ReadTimeout("slow"), "did not finish within 10 minutes"),
+    (httpx.ReadTimeout("slow"), "did not finish within 20 minutes"),
     ("length", "ran out of room"),
 ])
 def test_slow_or_cut_off_local_model_says_why(monkeypatch, failure, expected):

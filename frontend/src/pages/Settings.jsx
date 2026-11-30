@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import CompanySettings from '../components/sales/CompanySettings';
+import PastProposals from '../components/sales/PastProposals';
 import {
   Settings as SettingsIcon,
   Building2,
@@ -150,7 +151,12 @@ export default function Settings() {
             </div>
           )}
 
-          {activeTab === 'company' && <CompanySettings />}
+          {activeTab === 'company' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <CompanySettings />
+              <PastProposals />
+            </div>
+          )}
 
           {activeTab === 'ai' && (
             <div className="dashboard-card">

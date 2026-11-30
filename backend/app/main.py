@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 from app.agent.runs import fail_interrupted_tasks
-from app.api import health, sales, workspace
+from app.api import health, proposals, sales, workspace
 from app.core.config import get_settings
 from app.core.database import SessionLocal, init_db
 from app.services.workspace_service import get_workspace
@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="FounderOS API",
     version="0.1.0",
-    description="Backend for FounderOS. Week 1-3: leads, pipeline, and the CRO agent's research.",
+    description="Backend for FounderOS: leads, pipeline, and the CRO agent's research, call prep and proposals.",
     lifespan=lifespan,
 )
 
@@ -47,3 +47,6 @@ API_PREFIX = "/api/v1"
 app.include_router(health.router, prefix=API_PREFIX)
 app.include_router(workspace.router, prefix=API_PREFIX)
 app.include_router(sales.router, prefix=API_PREFIX)
+app.include_router(proposals.proposals, prefix=API_PREFIX)
+app.include_router(proposals.approvals, prefix=API_PREFIX)
+app.include_router(proposals.templates, prefix=API_PREFIX)

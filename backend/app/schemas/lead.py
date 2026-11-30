@@ -4,8 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.sales import LeadStage
-from app.schemas.agent import AgentTaskOut
+from app.schemas.agent import AgentTaskOut, CallQuestion, Competitor
 from app.schemas.common import UtcDatetime
+from app.schemas.proposal import ProposalSummary
 
 
 class ContactIn(BaseModel):
@@ -131,14 +132,26 @@ class FitAssessment(BaseModel):
     from_task: Literal["research", "score"]
 
 
+class CallPrepOut(BaseModel):
+    questions: list[CallQuestion]
+    risks: list[str]
+    competitors: list[Competitor]
+    model_used: str | None
+    created_at: UtcDatetime
+
+
 class LeadDetail(LeadOut):
     contacts: list[ContactOut] = []
     interactions: list[InteractionOut] = []
     latest_research: ResearchOut | None = None
     fit: FitAssessment | None = None
+    latest_call_prep: CallPrepOut | None = None
+    proposals: list[ProposalSummary] = []  # newest version first
     # The newest runs, so the UI can resume a running one or show why it failed.
     latest_research_task: AgentTaskOut | None = None
     latest_score_task: AgentTaskOut | None = None
+    latest_call_prep_task: AgentTaskOut | None = None
+    latest_proposal_task: AgentTaskOut | None = None
 
 
 class StageSummary(BaseModel):
@@ -155,3 +168,4 @@ class PipelineSummary(BaseModel):
     won_count: int
     lost_count: int
     win_rate: float | None
+    pending_approvals: int = 0

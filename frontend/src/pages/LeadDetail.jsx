@@ -6,7 +6,8 @@ import ConfirmModal from '../components/sales/ConfirmModal';
 import ContactsCard from '../components/sales/ContactsCard';
 import LeadFormModal from '../components/sales/LeadFormModal';
 import LostReasonModal from '../components/sales/LostReasonModal';
-import ResearchPanel from '../components/sales/ResearchPanel';
+import AgentPanel from '../components/sales/AgentPanel';
+import ProposalsCard from '../components/sales/ProposalsCard';
 import { STAGES, contactAge, errorText, externalUrl, formatDateTime, formatINR, stageLabel } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
 import { useSales } from '../context/salesContext';
@@ -142,7 +143,8 @@ function LeadView({ id }) {
         </div>
 
         <div className="lead-detail-column">
-          <ResearchPanel lead={lead} onStarted={runStarted} onFinished={reload} />
+          {lead.proposals.length > 0 && <ProposalsCard proposals={lead.proposals} />}
+          <AgentPanel lead={lead} onStarted={runStarted} onFinished={reload} />
           <ActivityCard lead={lead} onLogged={reload} />
         </div>
       </div>
@@ -172,7 +174,7 @@ function LeadView({ id }) {
       {dialog === 'delete' && (
         <ConfirmModal
           title="Delete lead"
-          message={`Delete ${lead.company_name} with its contacts, activity and research? This can't be undone.`}
+          message={`Delete ${lead.company_name} with its contacts, activity, research and proposals? This can't be undone.`}
           confirmLabel="Delete lead"
           onClose={() => setDialog(null)}
           onConfirm={() =>

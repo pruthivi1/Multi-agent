@@ -23,8 +23,8 @@ from app.core.config import Settings, get_settings
 log = logging.getLogger(__name__)
 
 TIMEOUT = httpx.Timeout(180.0, connect=5.0)
-# A large model on a laptop can need several minutes for one research brief.
-LOCAL_TIMEOUT = httpx.Timeout(600.0, connect=5.0)
+# A large model on a laptop can need many minutes for one run, far more when it is on battery.
+LOCAL_TIMEOUT = httpx.Timeout(1200.0, connect=5.0)
 
 
 class ProviderUnavailable(Exception):
@@ -68,7 +68,7 @@ def _parse_json(text: str) -> dict:
 
 def _too_slow(who: str) -> str:
     return (f"{who} did not finish within {LOCAL_TIMEOUT.read / 60:.0f} minutes. "
-            "Try a smaller model or one that fits on your GPU.")
+            "Plug in your laptop, or try a smaller model that fits on your GPU.")
 
 
 class OllamaProvider:

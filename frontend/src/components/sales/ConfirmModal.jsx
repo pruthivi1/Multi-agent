@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Modal from './Modal';
 import { errorText } from './salesUtils';
 
-export default function ConfirmModal({ title, message, confirmLabel, onConfirm, onClose }) {
+export default function ConfirmModal({ title, message, confirmLabel, tone = 'danger', onConfirm, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -21,7 +21,14 @@ export default function ConfirmModal({ title, message, confirmLabel, onConfirm, 
       {error && <p className="sales-error">{error}</p>}
       <div className="sales-form-actions">
         <button type="button" className="sales-btn" onClick={onClose}>Cancel</button>
-        <button type="button" className="sales-btn danger" onClick={confirm} disabled={busy}>{confirmLabel}</button>
+        <button
+          type="button"
+          className={tone === 'danger' ? 'sales-btn danger' : 'ai-action-btn sales-primary'}
+          onClick={confirm}
+          disabled={busy}
+        >
+          {confirmLabel}
+        </button>
       </div>
     </Modal>
   );

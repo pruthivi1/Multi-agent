@@ -77,8 +77,8 @@ export default function CompanySettings() {
     <div className="dashboard-card">
       <h2 className="card-title-text">Company details for the agent</h2>
       <p className="sales-muted company-intro">
-        The CRO agent reads these on every run to score leads and, later, to write proposals. A new database starts
-        with example values, so replace them with yours.
+        The CRO agent reads these on every run to score leads and write proposals. A new database starts with example
+        values, so replace them with yours.
       </p>
 
       {!form &&

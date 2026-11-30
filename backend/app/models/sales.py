@@ -48,6 +48,9 @@ class Lead(Base):
     research: Mapped[list["LeadResearch"]] = relationship(
         back_populates="lead", cascade="all, delete-orphan", order_by="LeadResearch.created_at.desc()"
     )
+    proposals: Mapped[list["Proposal"]] = relationship(  # noqa: F821 - defined in models/proposal.py
+        back_populates="lead", cascade="all, delete-orphan", order_by="Proposal.version.desc()"
+    )
 
 
 class LeadContact(Base):

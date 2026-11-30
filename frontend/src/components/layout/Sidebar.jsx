@@ -19,12 +19,10 @@ import {
   ChevronRight,
   Target,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
 import { useSales } from '../../context/salesContext';
 
 export default function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
-  const { unreadNotificationsCount } = useApp();
   const { summary } = useSales();
 
   const navItems = [
@@ -40,7 +38,7 @@ export default function Sidebar() {
     { path: '/portfolio', label: 'Product Portfolio', icon: LayoutGrid },
     { path: '/capabilities', label: 'Company Capabilities', icon: Star },
     { path: '/reports', label: 'Reports & Analytics', icon: BarChart2 },
-    { path: '/approvals', label: 'Approvals', icon: CheckCircle2, badge: unreadNotificationsCount },
+    { path: '/approvals', label: 'Approvals', icon: CheckCircle2, badge: summary?.pending_approvals },
     { path: '/knowledge', label: 'Knowledge Base', icon: BookOpen },
     { path: '/settings', label: 'Settings', icon: Settings },
   ];

@@ -1,8 +1,10 @@
 // src/components/dashboard/RecentActivity.jsx
-import React from 'react';
-import { Sparkles, ArrowRight, Megaphone, Users, Briefcase, Code2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Sparkles, ArrowRight, Megaphone, Users, Briefcase, Code2, FileText, PhoneCall, Search, Target } from 'lucide-react';
 import { mockRecentActivities } from '../../data/mockDashboard';
 import { useNavigate } from 'react-router-dom';
+import { timeAgo } from '../sales/salesUtils';
+import { salesService } from '../../services/salesService';
 
 const iconMap = {
   Megaphone,
@@ -11,8 +13,40 @@ const iconMap = {
   Code2,
 };
 
+const SALES_LOOK = {
+  proposal: { icon: FileText, color: 'purple' },
+  research: { icon: Search, color: 'blue' },
+  call: { icon: PhoneCall, color: 'green' },
+  lead: { icon: Target, color: 'orange' },
+};
+const ROWS = 5;
+
 export default function RecentActivity() {
   const navigate = useNavigate();
+  const [sales, setSales] = useState([]);
+
+  useEffect(() => {
+    let stopped = false;
+    salesService.activity(3).then(
+      (items) => !stopped && setSales(items),
+      () => {}, // the Pipeline Value card already says when the backend is offline
+    );
+    return () => {
+      stopped = true;
+    };
+  }, []);
+
+  // Real sales events first; the rest of the card is still demonstration data.
+  const rows = [
+    ...sales.map((item) => ({
+      id: `sales-${item.id}`,
+      time: timeAgo(item.at),
+      text: item.text,
+      actionRoute: item.link,
+      ...SALES_LOOK[item.kind],
+    })),
+    ...mockRecentActivities.map((act) => ({ ...act, icon: iconMap[act.icon] })),
+  ].slice(0, ROWS);
 
   return (
     <div className="dashboard-card">
@@ -33,8 +67,8 @@ export default function RecentActivity() {
       </div>
 
       <div className="activity-list">
-        {mockRecentActivities.map((act) => {
-          const IconComp = iconMap[act.icon] || Sparkles;
+        {rows.map((act) => {
+          const IconComp = act.icon || Sparkles;
           return (
             <div
               key={act.id}

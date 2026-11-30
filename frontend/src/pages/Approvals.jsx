@@ -1,207 +1,176 @@
 // src/pages/Approvals.jsx
-import React, { useState } from 'react';
-import {
-  CheckCircle2,
-  XCircle,
-  Clock,
-  ShieldAlert,
-  AlertTriangle,
-  Check,
-  X,
-  Filter,
-} from 'lucide-react';
-import { mockApprovals } from '../data/mockApprovals';
+// Everything an agent drafted that needs the founder's decision. Approving marks it ready;
+// nothing is ever sent from here.
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, X } from 'lucide-react';
+import ApproveModal from '../components/sales/ApproveModal';
+import RejectModal from '../components/sales/RejectModal';
+import { errorText, formatDateTime, formatINR } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
+import { useSales } from '../context/salesContext';
+import { salesService } from '../services/salesService';
+import '../components/sales/sales.css';
+
+const FILTERS = ['pending', 'approved', 'rejected', 'all'];
+const LABELS = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Replaced', all: 'All' };
 
 export default function Approvals() {
-  const [approvals, setApprovals] = useState(mockApprovals);
-  const [activeFilter, setActiveFilter] = useState('All');
+  const [items, setItems] = useState(null);
+  const [filter, setFilter] = useState('pending');
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [dialog, setDialog] = useState(null); // { type: 'approve' | 'reject', item }
   const { addToast } = useApp();
+  const { refreshSummary } = useSales();
 
-  const handleDecision = (id, newStatus) => {
-    setApprovals((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status: newStatus } : item))
-    );
-    addToast(
-      `Approval #${id} marked as ${newStatus}. Autonomous agent notified.`,
-      newStatus === 'Approved' ? 'success' : 'warning'
-    );
+  const load = useCallback(
+    () =>
+      salesService.listApprovals().then(
+        (data) => {
+          setItems(data);
+          setError('');
+        },
+        (e) => setError(errorText(e)),
+      ),
+    [],
+  );
+
+  useEffect(() => {
+    load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, [load]);
+
+  const after = (message) => {
+    setDialog(null);
+    addToast(message, 'success');
+    refreshSummary();
+    return load();
   };
 
-  const filtered =
-    activeFilter === 'All'
-      ? approvals
-      : approvals.filter((a) => a.status === activeFilter);
+  const approve = (item) =>
+    salesService.approve(item.id, item.revision).then(() => after(`Approved. Send it to ${item.company_name}, then mark it as sent.`));
 
-  const pendingCount = approvals.filter((a) => a.status === 'Pending').length;
+  const approveNow = (item) => {
+    setBusyId(item.id);
+    setError('');
+    approve(item)
+      .catch(async (e) => {
+        await load(); // the proposal may have changed since this list was loaded
+        setError(errorText(e));
+      })
+      .finally(() => setBusyId(null));
+  };
+
+  const shown = items?.filter((a) => filter === 'all' || a.status === filter) ?? [];
+  const pending = items?.filter((a) => a.status === 'pending').length ?? 0;
 
   return (
     <div className="page-container">
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="sales-header">
         <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#0F172A', letterSpacing: '-0.4px' }}>
-            Founder Approval Center
-          </h1>
-          <p style={{ fontSize: '13px', color: '#64748B', marginTop: '2px' }}>
-            Sole executive decision gate: AI agents and autonomous subsystems require explicit approval for sensitive actions
-          </p>
+          <h1>Founder Approval Center</h1>
+          <p>Drafts from your agents wait here. Approving marks a draft ready; you send it yourself.</p>
         </div>
-
-        <div style={{ display: 'flex', gap: '8px' }}>
-          {['All', 'Pending', 'Approved', 'Rejected'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setActiveFilter(st)}
-              style={{
-                padding: '6px 14px',
-                borderRadius: '8px',
-                border: '1px solid #CBD5E1',
-                fontSize: '12px',
-                fontWeight: '700',
-                cursor: 'pointer',
-                backgroundColor: activeFilter === st ? 'var(--primary)' : '#FFFFFF',
-                color: activeFilter === st ? '#FFFFFF' : '#475569',
-              }}
-            >
-              {st} {st === 'Pending' && `(${pendingCount})`}
+        <div className="sales-header-actions">
+          {FILTERS.map((f) => (
+            <button key={f} type="button" className={`sales-btn ${filter === f ? 'selected' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              {LABELS[f]}
+              {f === 'pending' && ` (${pending})`}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Approvals Feed */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {filtered.map((item) => (
-          <div
-            key={item.id}
-            className="dashboard-card"
-            style={{
-              borderLeft:
-                item.status === 'Pending'
-                  ? '4px solid #6366F1'
-                  : item.status === 'Approved'
-                  ? '4px solid #10B981'
-                  : '4px solid #EF4444',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    padding: '2px 8px',
-                    borderRadius: '6px',
-                    backgroundColor: '#EEF2FF',
-                    color: 'var(--primary)',
-                  }}
-                >
-                  {item.category}
-                </span>
-                <span style={{ fontSize: '11.5px', color: '#64748B' }}>
-                  Requested by: <strong>{item.requestedBy}</strong>
-                </span>
-              </div>
+      {error && (
+        <div className="sales-error sales-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="sales-btn" onClick={load}>Try again</button>
+        </div>
+      )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                {item.amount && (
-                  <span style={{ fontSize: '13px', fontWeight: '800', color: '#0F172A' }}>
-                    {item.amount}
-                  </span>
-                )}
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    padding: '2px 8px',
-                    borderRadius: '9999px',
-                    backgroundColor:
-                      item.status === 'Approved'
-                        ? '#ECFDF5'
-                        : item.status === 'Rejected'
-                        ? '#FEF2F2'
-                        : '#FFFBEB',
-                    color:
-                      item.status === 'Approved'
-                        ? '#10B981'
-                        : item.status === 'Rejected'
-                        ? '#EF4444'
-                        : '#D97706',
-                  }}
-                >
-                  {item.status}
-                </span>
+      {items === null && !error && <p className="sales-muted">Loading…</p>}
+      {items !== null && shown.length === 0 && (
+        <div className="dashboard-card">
+          <p className="sales-text">
+            {filter === 'pending' ? 'Nothing is waiting for you.' : 'Nothing here yet.'} Proposals appear here when you
+            draft them from a lead in <Link to="/sales">Sales</Link>.
+          </p>
+        </div>
+      )}
+
+      <div className="approval-list">
+        {shown.map((item) => (
+          <article key={item.id} className={`dashboard-card approval-card ${item.status}`}>
+            <div className="approval-top">
+              <div>
+                <span className="chip">Proposal</span>
+                <span className="sales-muted"> From the CRO Agent</span>
+              </div>
+              <div className="approval-top">
+                <strong>{formatINR(item.amount_inr)}</strong>
+                <span className={`status-chip ${item.status}`}>{LABELS[item.status]}</span>
               </div>
             </div>
 
-            <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#0F172A', marginBottom: '6px' }}>
-              {item.title}
-            </h3>
+            <h2>
+              <Link to={`/sales/proposals/${item.proposal_id}`}>
+                {item.company_name}: {item.title} (v{item.version})
+              </Link>
+            </h2>
+            <p className="sales-text">{item.preview}</p>
 
-            <p style={{ fontSize: '12.5px', color: '#334155', lineHeight: '1.45', marginBottom: '10px' }}>
-              {item.description}
-            </p>
+            {item.blockers.map((b) => <p key={b} className="sales-error">{b}</p>)}
+            {item.warnings.map((w) => <p key={w} className="sales-warning">{w}</p>)}
+            {item.note && <p className="sales-muted">Note: {item.note}</p>}
 
-            <div style={{ background: '#F8FAFC', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', fontSize: '11.5px', color: '#64748B', marginBottom: '14px' }}>
-              <strong>Operational Details:</strong> {item.details}
-            </div>
-
-            {/* Decision Bar */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-              <span style={{ fontSize: '11px', color: '#94A3B8' }}>
-                Queued: {item.createdDate}
+            <div className="approval-footer">
+              <span className="sales-muted">
+                Queued {formatDateTime(item.created_at)}
+                {item.decided_at && ` · Decided ${formatDateTime(item.decided_at)}`}
               </span>
-
-              {item.status === 'Pending' ? (
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    onClick={() => handleDecision(item.id, 'Rejected')}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '7px 14px',
-                      borderRadius: '8px',
-                      border: '1px solid #FCA5A5',
-                      backgroundColor: '#FEF2F2',
-                      color: '#DC2626',
-                      fontSize: '12px',
-                      fontWeight: '700',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <X size={14} /> Reject
-                  </button>
-                  <button
-                    onClick={() => handleDecision(item.id, 'Approved')}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '7px 16px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: 'var(--primary-gradient)',
-                      color: '#FFFFFF',
-                      fontSize: '12px',
-                      fontWeight: '700',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)',
-                    }}
-                  >
-                    <Check size={14} /> Approve &amp; Execute
-                  </button>
-                </div>
-              ) : (
-                <span style={{ fontSize: '12px', color: '#64748B', fontWeight: '500' }}>
-                  Decision finalized by Founder
-                </span>
-              )}
+              <div className="sales-header-actions">
+                <Link to={`/sales/proposals/${item.proposal_id}`} className="sales-btn">
+                  {item.status === 'pending' ? 'Review and edit' : 'Open'}
+                </Link>
+                {item.status === 'pending' && (
+                  <>
+                    <button type="button" className="sales-btn danger-outline" onClick={() => setDialog({ type: 'reject', item })}>
+                      <X size={14} /> Reject
+                    </button>
+                    <button
+                      type="button"
+                      className="ai-action-btn sales-primary"
+                      disabled={busyId === item.id || item.blockers.length > 0}
+                      title={item.blockers.join(' ') || undefined}
+                      onClick={() => (item.warnings.length ? setDialog({ type: 'approve', item }) : approveNow(item))}
+                    >
+                      <Check size={14} /> Approve
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
+          </article>
         ))}
       </div>
+
+      {dialog?.type === 'approve' && (
+        <ApproveModal
+          company={dialog.item.company_name}
+          warnings={dialog.item.warnings}
+          onClose={() => { setDialog(null); load(); }}
+          onConfirm={() => approve(dialog.item)}
+        />
+      )}
+      {dialog?.type === 'reject' && (
+        <RejectModal
+          company={dialog.item.company_name}
+          onClose={() => { setDialog(null); load(); }}
+          onConfirm={(note) => salesService.reject(dialog.item.id, dialog.item.revision, note).then(() => after('Rejected'))}
+        />
+      )}
     </div>
   );
 }

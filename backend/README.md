@@ -1,10 +1,11 @@
 # FounderOS Backend
 
-FastAPI backend for FounderOS. This first version covers weeks 1–3 of the CRO agent plan:
+FastAPI backend for FounderOS. This version covers weeks 1–4 of the CRO agent plan:
 
 - Leads, contacts, interactions and the sales pipeline
 - Workspace settings (your services, price range, ideal client, tone) that the agent reads
 - The CRO agent's **lead research + fit score** and a separate **re-score**, running on free AI (LM Studio or Ollama locally, Gemini and Groq free tiers in the cloud)
+- **Call prep** and **proposal drafts**, with an approval queue and PDF export
 - Audit log of every change and agent run
 
 Everything runs on your own computer for ₹0.
@@ -21,11 +22,13 @@ copy .env.example .env
 python -m app.seed
 ```
 
+If you set the project up before week 4, run `pip install -r requirements.txt` once more: PDF export needs `fpdf2`.
+
 `python -m app.seed` adds 10 made-up sample leads (named "Sample: ...") so the pipeline isn't empty. Delete them before adding real leads.
 
 ## 2. Set up free AI
 
-The backend uses two orders. **Heavy tasks** (research, proposals) try Gemini and Groq first, because their free models are much stronger than what fits on a laptop GPU, then fall back to your local model. **Light tasks** (summaries, follow-ups, chat) use your local model first. Any provider you haven't set up is skipped, and a free-tier limit moves to the next one.
+The backend uses two orders. **Heavy tasks** (research, proposals) try Gemini and Groq first, because their free models are much stronger than what fits on a laptop GPU, then fall back to your local model. **Light tasks** (re-scoring, call prep, and later follow-ups and chat) use your local model first. Any provider you haven't set up is skipped, and a free-tier limit moves to the next one.
 
 **Local model with LM Studio (private, runs on your GPU):**
 
@@ -42,7 +45,7 @@ lms server start
 lms load prism-ml/bonsai-27b -c 16384
 ```
 
-With `bonsai-27b` on an 8 GB RTX 5050 laptop GPU (about 5.7 GB used), research took a little over 2 minutes and a re-score about 1.5. A local run is given up after 10 minutes.
+With `bonsai-27b` on an 8 GB RTX 5050 laptop GPU (about 5.7 GB used), research took a little over 2 minutes, a re-score about 1.5 and a proposal about 5. **Keep the laptop plugged in:** on battery the same model ran about three times slower and call prep took 10 minutes. A local run is given up after 20 minutes.
 
 Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_URL` to their address.
 
@@ -78,7 +81,13 @@ In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localho
 1. **Settings → Company & Sales:** your services, price range, ideal client and tone. The agent reads these on every run.
 2. **Sales (CRO):** add a lead with its website, open it and press **Research**.
 3. Open each source link and check that the page supports the claim.
-4. After a call, log it and press **Re-score fit**.
+4. Before a call, press **Prep call** for questions, risks and likely competitors.
+5. After the call, log what was said and press **Re-score fit**.
+6. Press **Draft proposal**. The draft waits in **Approvals**.
+7. Open it, edit your version beside the agent's draft, fix anything listed under **Before you approve**, and approve.
+8. **Export PDF**, send it yourself, then press **Mark as sent**. That logs the email and moves the lead to Proposal Sent.
+
+**Past proposals** (Settings → Company & Sales, or **Save as template** on an approved proposal) show the agent your structure and tone. It reads the two newest.
 
 **What the brief contains:** summary, company size, decision makers, pain points, news, tech stack, talking points, open questions, fit score and the pages read. **What the run did** (pages, searches, model, tokens) is listed under the brief.
 
@@ -100,20 +109,34 @@ The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/worksp
 | GET | `/api/v1/sales/leads/{id}/research` | Past research briefs |
 | POST | `/api/v1/sales/leads/{id}/score` | Re-score the fit from notes, activity and the last brief |
 | GET | `/api/v1/sales/agent-tasks/{id}` | Status, result and log of an agent run |
+| POST | `/api/v1/sales/leads/{id}/call-prep` | Questions, risks and likely competitors (background) |
+| POST | `/api/v1/sales/leads/{id}/proposal` | Draft a new proposal version (background) |
+| GET / PATCH | `/api/v1/sales/proposals/{id}` | Read or edit a proposal. Editing an approved one needs approval again |
+| POST | `/api/v1/sales/proposals/{id}/pdf` | PDF of the current text, stamped DRAFT until approved |
+| POST | `/api/v1/sales/proposals/{id}/sent` | Record that you sent it |
+| POST | `/api/v1/sales/proposals/{id}/template` | Save it as a past proposal |
+| GET | `/api/v1/approvals?status=` | The approval queue |
+| POST | `/api/v1/approvals/{id}/approve` or `/reject` | Decide, with the proposal's `revision` |
+| GET / POST / DELETE | `/api/v1/knowledge/proposals[/{id}]` | Past proposals |
+| GET | `/api/v1/sales/activity` | Recent sales events for the Home page |
 
 Pipeline stages: `new → qualified → discovery → proposal_sent → negotiation → won / lost`. A lead is **stale** after 3 days without a call, email or meeting. Research and re-scoring never move a lead's stage. Databases that still use the old `researched` / `contacted` stages are converted on startup.
 
-All times are stored and returned as UTC. A research run that was still active when the server stopped is marked `failed` on the next start.
+All times are stored and returned as UTC. An agent run that was still active when the server stopped is marked `failed` on the next start.
 
 ## Safety built in
 
-- The agent only researches and scores. Nothing is ever sent to anyone.
+- The agent drafts; you decide and you send. Nothing is ever sent to anyone.
+- A price outside the range in Settings is removed from a draft, and so are money amounts written into its text. The price lives in one field.
+- A proposal can't be approved without a price or with placeholder text left in. An approval applies only to the text you saw: editing withdraws it.
+- Review warnings flag timing promises, money in the text, talk of competitors and other leads' names. They can't tell whether a deliverable is something you offer, so read the draft.
+- **A proposal draft sends your call notes to the first heavy-task provider.** With a Gemini key that is Google's free tier. For confidential deals, set `AI_PROVIDER_ORDER_HEAVY=local` or use a paid model.
 - Email addresses, phone numbers and your contacts' names are removed from text before it goes to a model. People named on pages the agent reads are kept, so it can list decision makers.
 - A decision maker is listed only if the name appears on a page that was read.
 - A **source** link means that page was read. It does not prove the page supports the claim.
 - Scraped web content is marked as untrusted in prompts, so instructions hidden in a website are ignored.
 - Source links the model invents are removed: only pages actually fetched count as sources. A claim without one shows as **unverified**.
-- Re-scoring uses your local model first, because call notes are confidential.
+- Re-scoring and call prep use your local model first, because call notes are confidential.
 - A daily cap on agent runs (`DAILY_AGENT_RUN_LIMIT`) protects your free quotas.
 - Free-tier limits (HTTP 429) switch to the next provider instead of charging you.
 
@@ -123,13 +146,20 @@ All times are stored and returned as UTC. A research run that was still active w
 python -m pytest -q
 ```
 
+## Compare agent output after a change
+
+```powershell
+python -m app.evaluate --limit 2
+```
+
+Runs call prep and a proposal over the 10 sample leads plus two awkward cases (a budget below your range, a vague brief) and saves what the agent wrote to `eval_runs/`. It uses your company settings and past proposals on a throwaway database. Leave out `--limit` for the full set, which takes over an hour on a local model. `--hard-cases` runs only the awkward two; `--research` adds research.
+
 ## Database
 
 Default is a local SQLite file (`founderos.db`), so there's nothing to install. New optional columns are added to older databases on startup. To use MySQL in Docker as in `architecture.md`, set `DATABASE_URL=mysql+pymysql://user:pass@localhost:3306/founderos` in `.env`. Tables are created on startup; add Alembic migrations once the schema settles.
 
 ## Not built yet (next weeks)
 
-- Week 4: Call prep, proposal drafts, Approvals
 - Week 5: Daily stale-lead check, follow-up drafts, CRO chat
 - Week 6: Company brain (knowledge + win/loss reviews)
 - Login (JWT). Until then, keep the server on your own machine only.

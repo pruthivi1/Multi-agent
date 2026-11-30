@@ -4,7 +4,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { mockProducts } from '../data/mockProjects';
 import { mockTransactions } from '../data/mockFinance';
-import { mockApprovals } from '../data/mockApprovals';
 import { mockCapabilities } from '../data/mockCapabilities';
 
 const AppContext = createContext();
@@ -16,9 +15,8 @@ export function AppProvider({ children }) {
   const [searchResults, setSearchResults] = useState([]);
 
   // Notifications State
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(3);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(2);
   const [notifications, setNotifications] = useState([
-    { id: 'notif-1', text: 'Software expense ₹8,500 needs review and approval', time: '10m ago', unread: true, link: '/approvals' },
     { id: 'notif-2', text: 'EduAI Platform Milestone 1 completed by dev team', time: '1h ago', unread: true, link: '/product' },
     { id: 'notif-3', text: 'Q4 Marketing Campaign draft is awaiting your green light', time: '2h ago', unread: true, link: '/marketing' },
   ]);
@@ -78,13 +76,6 @@ export function AppProvider({ children }) {
     mockTransactions.forEach((tx) => {
       if (tx.title.toLowerCase().includes(q) || tx.category.toLowerCase().includes(q)) {
         results.push({ type: 'Finance', title: tx.title, subtitle: `${tx.amount} • ${tx.category}`, link: '/finance' });
-      }
-    });
-
-    // Search Approvals
-    mockApprovals.forEach((appr) => {
-      if (appr.title.toLowerCase().includes(q) || appr.category.toLowerCase().includes(q)) {
-        results.push({ type: 'Approval', title: appr.title, subtitle: `${appr.priority} • ${appr.status}`, link: '/approvals' });
       }
     });
 

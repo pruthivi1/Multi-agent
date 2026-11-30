@@ -1,3 +1,4 @@
+import re
 from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
@@ -36,8 +37,23 @@ def _none_to_list(value: Any) -> Any:
     return [] if value is None else value
 
 
+def _as_text(item: Any) -> Any:
+    """A model asked for plain strings sometimes wraps each one, as in {"question": "..."}."""
+    if not isinstance(item, dict):
+        return item
+    for key in ("text", "question", "point", "item", "name", "description", "title"):
+        if isinstance(item.get(key), str):
+            return item[key]
+    return " – ".join(v for v in item.values() if isinstance(v, str)) or item
+
+
+def _text_list(value: Any) -> Any:
+    value = _none_to_list(value)
+    return [_as_text(v) for v in value] if isinstance(value, list) else value
+
+
 OptionalText = Annotated[str | None, BeforeValidator(_blank_to_none)]
-TextList = Annotated[list[str], BeforeValidator(_none_to_list)]
+TextList = Annotated[list[str], BeforeValidator(_text_list)]
 
 
 class SourcedPoint(BaseModel):
@@ -96,8 +112,67 @@ class ResearchBrief(BaseModel):
 
 class ScoreResult(BaseModel):
     fit_score: int = Field(ge=0, le=100)
-    fit_reasons: Annotated[list[str], BeforeValidator(_none_to_list)] = Field(min_length=1)
+    fit_reasons: TextList = Field(min_length=1)
     unknowns: TextList = []
+
+
+# --- Call prep and proposal drafts ---
+
+
+class CallQuestion(BaseModel):
+    question: str = Field(min_length=1)
+    why: OptionalText = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value):
+        return {"question": value} if isinstance(value, str) else value
+
+
+class Competitor(BaseModel):
+    name: str = Field(min_length=1)
+    why: OptionalText = None
+    mentioned: bool = False  # set in code: is the name in anything the founder or a source wrote?
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value):
+        return {"name": value} if isinstance(value, str) else value
+
+
+class CallPrep(BaseModel):
+    questions: Annotated[list[CallQuestion], BeforeValidator(_none_to_list)] = Field(min_length=1)
+    risks: TextList = []
+    competitors: Annotated[list[Competitor], BeforeValidator(_none_to_list)] = []
+
+
+def _whole_rupees(value: Any) -> Any:
+    """Accept 150000, "1,50,000", "₹150000" or "INR 1.5 lakh"; anything unclear becomes no price."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return round(value) if value > 0 else None
+    match = re.fullmatch(r"\s*(?:₹|inr|rs\.?)?\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|k)?\s*(?:/-|inr|rupees)?\s*",
+                         str(value), flags=re.IGNORECASE)
+    if not match:
+        return None
+    number = float(match[1].replace(",", ""))
+    unit = (match[2] or "").lower()
+    number *= 1000 if unit == "k" else 100_000 if unit else 1
+    return round(number) or None
+
+
+class ProposalDraft(BaseModel):
+    title: str = Field(min_length=1)
+    overview: str = Field(min_length=1)
+    approach: str = Field(min_length=1)
+    deliverables: TextList = Field(min_length=1)
+    out_of_scope: TextList = []
+    assumptions: TextList = []
+    next_steps: TextList = []
+    price_inr: Annotated[int | None, BeforeValidator(_whole_rupees)] = None
+    price_reason: OptionalText = None
+    questions: TextList = []
 
 
 # --- Company context the agent reads on every run ---
