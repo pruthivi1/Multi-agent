@@ -2,6 +2,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy.orm import Session
 
 from app.agent.call_prep import run_call_prep
+from app.agent.follow_up import run_follow_up
 from app.agent.proposal import run_proposal
 from app.agent.research import run_research
 from app.agent.runs import DailyLimitReached, Handler, active_task, execute_task, queue_task
@@ -9,7 +10,7 @@ from app.agent.scoring import run_score
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models import AgentTask, Lead, LeadStage
-from app.schemas.agent import AgentTaskOut
+from app.schemas.agent import AgentTaskOut, FollowUpRequest
 from app.schemas.lead import (
     ContactIn,
     ContactOut,
@@ -23,7 +24,7 @@ from app.schemas.lead import (
     ResearchOut,
 )
 from app.schemas.proposal import ActivityItem
-from app.services import activity_service, lead_service
+from app.services import activity_service, follow_up_check, lead_service
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, get_workspace
 
 router = APIRouter(prefix="/sales", tags=["sales (CRO agent)"])
@@ -94,13 +95,14 @@ def pipeline_summary(db: Session = Depends(get_db)):
 # ---------- CRO agent actions ----------
 
 
-def _start_run(lead_id: int, task_type: str, handler: Handler, background: BackgroundTasks, db: Session) -> AgentTask:
+def _start_run(lead_id: int, task_type: str, handler: Handler, background: BackgroundTasks, db: Session,
+               extra: dict | None = None) -> AgentTask:
     lead = _lead_or_404(lead_id, db)
     running = active_task(db, lead, task_type)
     if running:
         return running  # a double click must not start (and pay for) a second run
     try:
-        task = queue_task(db, lead, task_type, get_settings().daily_agent_run_limit)
+        task = queue_task(db, lead, task_type, get_settings().daily_agent_run_limit, extra)
     except DailyLimitReached as e:
         raise HTTPException(status_code=429, detail=str(e)) from e
     background.add_task(execute_task, task.id, handler)
@@ -133,6 +135,24 @@ def draft_proposal(lead_id: int, background: BackgroundTasks, db: Session = Depe
         raise HTTPException(status_code=409, detail="Add your services in Settings → Company & Sales first, "
                                                     "so the proposal only offers what you do.")
     return _start_run(lead_id, "proposal_draft", run_proposal, background, db)
+
+
+@router.post("/leads/{lead_id}/follow-up", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def draft_follow_up(lead_id: int, background: BackgroundTasks, data: FollowUpRequest | None = None,
+                    db: Session = Depends(get_db)):
+    """Draft a follow-up email and put it in Approvals."""
+    instruction = (data.instruction or "").strip() if data else ""
+    return _start_run(lead_id, "follow_up", run_follow_up, background, db,
+                      {"instruction": instruction} if instruction else None)
+
+
+@router.post("/follow-ups/check", status_code=status.HTTP_202_ACCEPTED)
+def check_follow_ups(background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Draft follow-ups for the leads that need contact most, now. Drafts are written one by one."""
+    result = follow_up_check.queue_check(db, automatic=False)
+    task_ids = result.pop("task_ids")
+    background.add_task(follow_up_check.run_tasks, task_ids)
+    return result
 
 
 @router.get("/activity", response_model=list[ActivityItem])

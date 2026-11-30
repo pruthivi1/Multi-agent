@@ -30,11 +30,13 @@ class DailyLimitReached(Exception):
     pass
 
 
-def runs_today(db: Session) -> int:
+def runs_today(db: Session, chat: bool = False) -> int:
+    """Chat replies are counted apart: a conversation shouldn't use up research and drafting runs."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
     return db.scalar(
         select(func.count()).select_from(AgentTask).where(
-            AgentTask.workspace_id == DEFAULT_WORKSPACE_ID, AgentTask.created_at >= since
+            AgentTask.workspace_id == DEFAULT_WORKSPACE_ID, AgentTask.created_at >= since,
+            (AgentTask.task_type == "chat") if chat else (AgentTask.task_type != "chat"),
         )
     ) or 0
 
@@ -59,11 +61,11 @@ def fail_interrupted_tasks(db: Session) -> int:
     return len(stuck)
 
 
-def queue_task(db: Session, lead: Lead, task_type: str, daily_limit: int) -> AgentTask:
+def queue_task(db: Session, lead: Lead, task_type: str, daily_limit: int, extra: dict | None = None) -> AgentTask:
     if runs_today(db) >= daily_limit:
         raise DailyLimitReached(f"Daily agent run limit ({daily_limit}) reached. Raise DAILY_AGENT_RUN_LIMIT in .env if needed.")
     task = AgentTask(workspace_id=DEFAULT_WORKSPACE_ID, agent=AGENT, task_type=task_type,
-                     lead_id=lead.id, input={"lead_id": lead.id})
+                     lead_id=lead.id, input={"lead_id": lead.id, **(extra or {})})
     db.add(task)
     db.commit()
     db.refresh(task)

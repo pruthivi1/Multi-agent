@@ -11,6 +11,7 @@ const toForm = (c) => ({
   max: c.price_ranges_inr?.max ?? '',
   ideal_client_profile: c.ideal_client_profile ?? '',
   tone_of_voice: c.tone_of_voice ?? '',
+  auto_follow_ups: Boolean(c.auto_follow_ups),
 });
 
 const amount = (value) => (value === '' ? null : Number(value));
@@ -62,6 +63,7 @@ export default function CompanySettings() {
         price_ranges_inr: { min, max },
         ideal_client_profile: form.ideal_client_profile.trim(),
         tone_of_voice: form.tone_of_voice.trim(),
+        auto_follow_ups: form.auto_follow_ups,
       })
       .then(
         (saved) => {
@@ -115,6 +117,18 @@ export default function CompanySettings() {
             />
           </label>
           <label>Tone of voice<input value={form.tone_of_voice} onChange={set('tone_of_voice')} /></label>
+          <label className="sales-check">
+            <input
+              type="checkbox"
+              checked={form.auto_follow_ups}
+              onChange={(e) => setForm((f) => ({ ...f, auto_follow_ups: e.target.checked }))}
+            />
+            Draft follow-ups automatically once a day
+          </label>
+          <span className="sales-muted">
+            While the backend is running, up to 3 leads that need contact get a draft in Approvals. Each draft keeps your
+            model busy for a few minutes. Nothing is sent.
+          </span>
           {error && <p className="sales-error" role="alert">{error}</p>}
           <div className="sales-form-actions">
             <button type="submit" className="ai-action-btn sales-primary" disabled={saving}>Save company details</button>

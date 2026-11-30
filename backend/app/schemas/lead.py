@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.sales import LeadStage
 from app.schemas.agent import AgentTaskOut, CallQuestion, Competitor
-from app.schemas.common import UtcDatetime
-from app.schemas.proposal import ProposalSummary
+from app.schemas.common import UtcDatetime, to_utc
+from app.schemas.proposal import EmailSummary, ProposalSummary
 
 
 class ContactIn(BaseModel):
@@ -45,6 +45,12 @@ class LeadUpdate(BaseModel):
     deal_value_inr: int | None = Field(default=None, ge=0)
     notes: str | None = None
     lost_reason: str | None = None
+    next_follow_up_at: datetime | None = None
+
+    @field_validator("next_follow_up_at")
+    @classmethod
+    def _as_utc(cls, value):
+        return to_utc(value) if value else None
 
     @field_validator("company_name", "stage")
     @classmethod
@@ -73,6 +79,8 @@ class LeadOut(BaseModel):
     last_contact_at: UtcDatetime | None
     days_since_contact: int | None = None
     is_stale: bool = False
+    next_follow_up_at: UtcDatetime | None
+    follow_up_due: bool = False  # the founder's reminder has arrived
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -147,11 +155,20 @@ class LeadDetail(LeadOut):
     fit: FitAssessment | None = None
     latest_call_prep: CallPrepOut | None = None
     proposals: list[ProposalSummary] = []  # newest version first
+    emails: list[EmailSummary] = []  # newest first
     # The newest runs, so the UI can resume a running one or show why it failed.
     latest_research_task: AgentTaskOut | None = None
     latest_score_task: AgentTaskOut | None = None
     latest_call_prep_task: AgentTaskOut | None = None
     latest_proposal_task: AgentTaskOut | None = None
+    latest_follow_up_task: AgentTaskOut | None = None
+
+
+class ProposalMetrics(BaseModel):
+    sent_after_call: int = 0  # sent proposals that had a logged call or meeting before them
+    sent_within_24h: int = 0
+    approved: int = 0
+    approved_with_few_edits: int = 0
 
 
 class StageSummary(BaseModel):
@@ -169,3 +186,5 @@ class PipelineSummary(BaseModel):
     lost_count: int
     win_rate: float | None
     pending_approvals: int = 0
+    due_reminders: int = 0
+    proposal_metrics: ProposalMetrics = ProposalMetrics()

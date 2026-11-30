@@ -1,6 +1,6 @@
-// Unsaved proposal edits survive moving to another page. They are kept in this tab only and
-// dropped if the saved proposal has changed since.
-const key = (id) => `proposal-edits-${id}`;
+// Unsaved edits to a draft survive moving to another page. They are kept in this tab only and
+// dropped if the saved draft has changed since. `id` names the draft, such as "email-3".
+const key = (id) => `edits-${id}`;
 
 export function readEdits(id, revision) {
   try {

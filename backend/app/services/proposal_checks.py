@@ -1,6 +1,11 @@
-"""Checks made in code on proposal text, because a prompt rule is only a request."""
+"""Checks made in code on text drafted for clients, because a prompt rule is only a request."""
 
 import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Lead
 
 _NUMBER = r"\d(?:[\d,]*\d)?(?:\.\d+)?"  # never ends on a comma
 # "5 lakh students" counts people, not money.
@@ -22,7 +27,11 @@ TIMELINE = re.compile(
     rf"|\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b\d{{1,2}}/\d{{1,2}}/\d{{2,4}}\b"
 )
 
-PLACEHOLDER = re.compile(r"\[(?:price removed|contact|email|phone)\]", re.IGNORECASE)
+PLACEHOLDER = re.compile(
+    r"\[(?:price removed|contact|email|phone|name|date|time|link|your [^\]\n]{1,30}|company[^\]\n]{0,20}|"
+    r"insert [^\]\n]{1,30})\](?!\()",  # "[name](url)" is a Markdown link, not a gap
+    re.IGNORECASE,
+)
 
 # The client reads the proposal, so talk about who else they are considering rarely belongs in it.
 RIVALS = re.compile(r"\b(?:competitors?|competing|agenc(?:y|ies)|freelancers?|other\s+(?:vendors?|providers?|quotes?))\b",
@@ -62,6 +71,25 @@ def price_problem(amount: int, settings: dict) -> str | None:
     if high is not None and amount > high:
         return f"{rupees(amount)} is above your highest price of {rupees(high)}"
     return None
+
+
+def text_findings(db: Session, lead: Lead, text: str, money_note: str = "") -> tuple[list[str], list[str]]:
+    """(blockers, warnings) for any text that will go to a client."""
+    blockers, warnings = [], []
+    if left := sorted(set(PLACEHOLDER.findall(text))):
+        blockers.append(f"Replace the placeholder text: {', '.join(left)}.")
+    if stated := [m.group(0).strip() for m in AMOUNT.finditer(text)]:
+        warnings.append(f"The text mentions money ({', '.join(stated[:5])}).{money_note}")
+    if promised := list(dict.fromkeys(m.group(0) for m in TIMELINE.finditer(text))):
+        warnings.append(f"The text mentions timing ({', '.join(promised[:5])}). Only promise dates you can keep.")
+    if rivals := list(dict.fromkeys(m.group(0).lower() for m in RIVALS.finditer(text))):
+        warnings.append(f"The text talks about others the client may be considering ({', '.join(rivals)}). "
+                        "The client reads this.")
+    others = db.scalars(select(Lead.company_name).where(
+        Lead.workspace_id == lead.workspace_id, Lead.id != lead.id, Lead.company_name != lead.company_name))
+    if named := other_clients_named(text, list(others)):
+        warnings.append(f"The text names another lead: {', '.join(named)}.")
+    return blockers, warnings
 
 
 def other_clients_named(text: str, other_company_names: list[str]) -> list[str]:

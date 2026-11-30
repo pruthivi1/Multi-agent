@@ -34,6 +34,23 @@ export function timeAgo(iso) {
   return `${Math.floor(minutes / (60 * 24))}d ago`;
 }
 
+export const EMAIL_STATUS = {
+  draft: 'Draft',
+  approved: 'Approved, ready to send',
+  sent: 'Sent',
+};
+
+// A reminder is a date; it falls due at 9:00 on this computer.
+export const toDateInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+export const fromDateInput = (value) => (value ? new Date(`${value}T09:00`).toISOString() : null);
+export const formatDate = (iso) =>
+  new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
 export const PROPOSAL_STATUS = {
   draft: 'Draft',
   approved: 'Approved, ready to send',

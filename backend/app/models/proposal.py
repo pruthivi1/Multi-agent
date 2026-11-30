@@ -3,7 +3,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -47,6 +47,38 @@ class Proposal(Base):
     lead: Mapped["Lead"] = relationship(back_populates="proposals")  # noqa: F821
 
 
+class EmailStatus(str, enum.Enum):
+    draft = "draft"
+    approved = "approved"
+    sent = "sent"
+
+
+class EmailDraft(Base):
+    """A follow-up email written for the founder. Nothing here is ever sent by FounderOS."""
+
+    __tablename__ = "email_drafts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(300))
+    # As the agent wrote it. Never edited.
+    draft_subject: Mapped[str] = mapped_column(String(200))
+    draft_body: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[EmailStatus] = mapped_column(Enum(EmailStatus), default=EmailStatus.draft)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False)  # written by the daily check
+    model_used: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    lead: Mapped["Lead"] = relationship(back_populates="emails")  # noqa: F821
+
+
 class ApprovalStatus(str, enum.Enum):
     pending = "pending"
     approved = "approved"
@@ -62,7 +94,7 @@ class Approval(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), index=True)
     source_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    item_type: Mapped[str] = mapped_column(String(50))  # "proposal"; emails come in week 5
+    item_type: Mapped[str] = mapped_column(String(50))  # "proposal" or "email"
     item_id: Mapped[int] = mapped_column(Integer, index=True)
     status: Mapped[ApprovalStatus] = mapped_column(Enum(ApprovalStatus), default=ApprovalStatus.pending)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

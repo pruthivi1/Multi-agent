@@ -10,6 +10,7 @@ from app.core.config import get_settings
 ADDED_COLUMNS = {
     "agent_tasks": ["trace"],
     "lead_research": ["summary_sources", "company_size", "decision_makers", "unknowns"],
+    "leads": ["next_follow_up_at"],
 }
 
 

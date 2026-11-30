@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { STAGES, contactAge, formatINR } from './salesUtils';
+import { STAGES, contactAge, formatDate, formatINR } from './salesUtils';
 
 export default function LeadCard({ lead, onMove }) {
   const navigate = useNavigate();
@@ -23,6 +23,10 @@ export default function LeadCard({ lead, onMove }) {
       </div>
       <div className="lead-card-value">{formatINR(lead.deal_value_inr)}</div>
       {age && <div className="lead-card-age">{age}</div>}
+      {lead.follow_up_due && <div className="lead-card-due">Reminder due</div>}
+      {!lead.follow_up_due && lead.next_follow_up_at && lead.days_since_contact !== null && (
+        <div className="lead-card-age">Reminder {formatDate(lead.next_follow_up_at)}</div>
+      )}
       {lead.stage === 'lost' && lead.lost_reason && <div className="lead-card-age">{lead.lost_reason}</div>}
       <select
         className="lead-card-move"

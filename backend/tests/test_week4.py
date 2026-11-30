@@ -77,7 +77,7 @@ def test_a_draft_goes_to_approvals(client, monkeypatch):
     assert p["blockers"] == []
 
     [waiting] = client.get(APPROVALS, params={"status": "pending"}).json()
-    assert (waiting["proposal_id"], waiting["id"]) == (p["id"], p["pending_approval_id"])
+    assert (waiting["item_id"], waiting["id"]) == (p["id"], p["pending_approval_id"])
     assert client.get("/api/v1/sales/pipeline/summary").json()["pending_approvals"] == 1
     detail = client.get(f"{LEADS}/{lead_id}").json()
     assert [x["version"] for x in detail["proposals"]] == [1]
@@ -140,7 +140,7 @@ def test_a_new_version_replaces_the_waiting_one(client, monkeypatch):
     second, _, _ = draft(client, monkeypatch, lead=lead_id)
     assert second["version"] == 2
     waiting = client.get(APPROVALS, params={"status": "pending"}).json()
-    assert [a["proposal_id"] for a in waiting] == [second["id"]]
+    assert [a["item_id"] for a in waiting] == [second["id"]]
     old = client.get(f"{PROPOSALS}/{first['id']}").json()
     assert (old["pending_approval_id"], old["newer_version_id"]) == (None, second["id"])
     withdrawn = client.get(APPROVALS, params={"status": "withdrawn"}).json()

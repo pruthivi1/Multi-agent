@@ -1,4 +1,4 @@
-"""Proposals, the approval queue and saved past proposals."""
+"""Proposals, follow-up emails, the approval queue and saved past proposals."""
 
 import re
 
@@ -7,20 +7,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models import Approval, ApprovalStatus, Knowledge, Proposal, ProposalStatus
+from app.models import Approval, ApprovalStatus, EmailDraft, Knowledge, Proposal, ProposalStatus
 from app.schemas.proposal import (
     ApprovalOut,
     Decision,
+    EmailOut,
+    EmailUpdate,
     ProposalOut,
     ProposalUpdate,
     TemplateIn,
     TemplateOut,
 )
-from app.services import proposal_service
+from app.services import approval_service, email_service, proposal_service
 from app.services.pdf import render_proposal
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit, get_workspace
 
 proposals = APIRouter(prefix="/sales/proposals", tags=["proposals"])
+emails = APIRouter(prefix="/sales/emails", tags=["follow-up emails"])
 approvals = APIRouter(prefix="/approvals", tags=["approvals"])
 templates = APIRouter(prefix="/knowledge/proposals", tags=["past proposals"])
 
@@ -35,7 +38,7 @@ def _proposal_or_404(proposal_id: int, db: Session) -> Proposal:
 def _apply(action):
     try:
         return action()
-    except proposal_service.Conflict as e:
+    except approval_service.Conflict as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
 
 
@@ -81,6 +84,35 @@ def save_template(proposal_id: int, db: Session = Depends(get_db)):
     return _apply(lambda: proposal_service.save_as_template(db, proposal))
 
 
+# ---------- Follow-up emails ----------
+
+
+def _email_or_404(email_id: int, db: Session) -> EmailDraft:
+    email = email_service.get(db, email_id)
+    if email is None:
+        raise HTTPException(status_code=404, detail="Email draft not found")
+    return email
+
+
+@emails.get("/{email_id}", response_model=EmailOut)
+def get_email(email_id: int, db: Session = Depends(get_db)):
+    return email_service.to_out(db, _email_or_404(email_id, db))
+
+
+@emails.patch("/{email_id}", response_model=EmailOut)
+def edit_email(email_id: int, data: EmailUpdate, db: Session = Depends(get_db)):
+    """Editing an approved email puts it back in the approval queue."""
+    email = _email_or_404(email_id, db)
+    return email_service.to_out(db, _apply(lambda: email_service.update(db, email, data)))
+
+
+@emails.post("/{email_id}/sent", response_model=EmailOut)
+def email_sent(email_id: int, db: Session = Depends(get_db)):
+    """Record that you sent it yourself. This restarts the lead's follow-up clock."""
+    email = _email_or_404(email_id, db)
+    return email_service.to_out(db, _apply(lambda: email_service.mark_sent(db, email)))
+
+
 # ---------- Approvals ----------
 
 
@@ -90,7 +122,7 @@ def list_approvals(status_filter: ApprovalStatus | None = Query(default=None, al
     q = select(Approval).where(Approval.workspace_id == DEFAULT_WORKSPACE_ID)
     if status_filter:
         q = q.where(Approval.status == status_filter)
-    found = (proposal_service.approval_out(db, a) for a in db.scalars(q.order_by(Approval.id.desc()).limit(100)))
+    found = (approval_service.to_out(db, a) for a in db.scalars(q.order_by(Approval.id.desc()).limit(100)))
     return [a for a in found if a]
 
 
@@ -98,8 +130,8 @@ def _decide(approval_id: int, approve: bool, data: Decision, db: Session) -> App
     approval = db.get(Approval, approval_id)
     if approval is None or approval.workspace_id != DEFAULT_WORKSPACE_ID:
         raise HTTPException(status_code=404, detail="Approval not found")
-    _apply(lambda: proposal_service.decide(db, approval, approve, data.revision, data.note))
-    return proposal_service.approval_out(db, approval)
+    _apply(lambda: approval_service.decide(db, approval, approve, data.revision, data.note))
+    return approval_service.to_out(db, approval)
 
 
 @approvals.post("/{approval_id}/approve", response_model=ApprovalOut)

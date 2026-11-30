@@ -1,11 +1,12 @@
 # FounderOS Backend
 
-FastAPI backend for FounderOS. This version covers weeks 1–4 of the CRO agent plan:
+FastAPI backend for FounderOS. This version covers weeks 1–5 of the CRO agent plan:
 
 - Leads, contacts, interactions and the sales pipeline
 - Workspace settings (your services, price range, ideal client, tone) that the agent reads
 - The CRO agent's **lead research + fit score** and a separate **re-score**, running on free AI (LM Studio or Ollama locally, Gemini and Groq free tiers in the cloud)
-- **Call prep** and **proposal drafts**, with an approval queue and PDF export
+- **Call prep**, **proposal drafts** and **follow-up emails**, with an approval queue and PDF export
+- A **daily follow-up check**, reminders, and a **chat** with the agent
 - Audit log of every change and agent run
 
 Everything runs on your own computer for ₹0.
@@ -45,7 +46,7 @@ lms server start
 lms load prism-ml/bonsai-27b -c 16384
 ```
 
-With `bonsai-27b` on an 8 GB RTX 5050 laptop GPU (about 5.7 GB used), research took a little over 2 minutes, a re-score about 1.5 and a proposal about 5. **Keep the laptop plugged in:** on battery the same model ran about three times slower and call prep took 10 minutes. A local run is given up after 20 minutes.
+With `bonsai-27b` on an 8 GB RTX 5050 laptop GPU (about 5.7 GB used), a chat reply took 6–15 seconds, a follow-up draft about 1.5 minutes, research a little over 2 minutes and a proposal about 5. **Keep the laptop plugged in:** on battery the same model ran about three times slower and call prep took 10 minutes. A local run is given up after 20 minutes.
 
 Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_URL` to their address.
 
@@ -57,6 +58,8 @@ Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_
 - Groq: key from console.groq.com, plus an exact model ID from the Groq console → `GROQ_API_KEY`, `GROQ_MODEL`
 
 Model names change often, so copy them from the consoles rather than from tutorials. On Gemini's free tier Google may use your prompts to improve its products, so keep confidential client details local.
+
+**Chat speed:** chat asks the model to skip its reasoning (`LOCAL_AI_CHAT_EXTRA={"reasoning_effort": "none"}`, on by default). With reasoning on, the same model had not answered a simple request after 38 seconds; without it, 4 seconds. Drafts and research keep their reasoning.
 
 **Optional web search:** a free Tavily key (app.tavily.com, 1,000 credits/month) in `TAVILY_API_KEY`. Without it, research uses only the lead's own website (home page plus up to two about/team pages) and your notes. Search results are reused for 7 days.
 
@@ -89,6 +92,15 @@ In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localho
 
 **Past proposals** (Settings → Company & Sales, or **Save as template** on an approved proposal) show the agent your structure and tone. It reads the two newest.
 
+**Follow-ups:**
+
+- On a lead, press **Draft follow-up** and say what it should do, or on the Sales board press **Draft follow-ups** for the 3 leads that need contact most.
+- A lead needs contact after 3 days without a call, email or meeting, or when its **Follow up on** date arrives. A future date silences the 3-day rule.
+- Approve the email, then **Open in email app** or **Copy**, send it yourself and press **Mark as sent**. That restarts the clock.
+- To have drafts made for you, switch on **Draft follow-ups automatically once a day** in Settings. It runs only while the backend is running. A lead gets no new draft while one is waiting, or for 3 days after the last one.
+
+**Chat** (AI Assistant in the sidebar): ask which leads to focus on, or ask it to look up a lead, move it to another open stage, log a call, set a reminder, research a company or start a draft.
+
 **What the brief contains:** summary, company size, decision makers, pain points, news, tech stack, talking points, open questions, fit score and the pages read. **What the run did** (pages, searches, model, tokens) is listed under the brief.
 
 The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/workspace/settings`, `POST /api/v1/sales/leads`, `POST /api/v1/sales/leads/{id}/research`, then `GET /api/v1/sales/agent-tasks/{task_id}` until `status` is `succeeded`, and `GET /api/v1/sales/leads/{id}`.
@@ -118,6 +130,11 @@ The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/worksp
 | GET | `/api/v1/approvals?status=` | The approval queue |
 | POST | `/api/v1/approvals/{id}/approve` or `/reject` | Decide, with the proposal's `revision` |
 | GET / POST / DELETE | `/api/v1/knowledge/proposals[/{id}]` | Past proposals |
+| POST | `/api/v1/sales/leads/{id}/follow-up` | Draft a follow-up email, with an optional `instruction` |
+| POST | `/api/v1/sales/follow-ups/check` | Draft follow-ups for the leads that need contact most |
+| GET / PATCH | `/api/v1/sales/emails/{id}` | Read or edit an email draft |
+| POST | `/api/v1/sales/emails/{id}/sent` | Record that you sent it |
+| POST | `/api/v1/sales/agent/chat` | Chat with the agent, streamed as server-sent events |
 | GET | `/api/v1/sales/activity` | Recent sales events for the Home page |
 
 Pipeline stages: `new → qualified → discovery → proposal_sent → negotiation → won / lost`. A lead is **stale** after 3 days without a call, email or meeting. Research and re-scoring never move a lead's stage. Databases that still use the old `researched` / `contacted` stages are converted on startup.
@@ -127,6 +144,10 @@ All times are stored and returned as UTC. An agent run that was still active whe
 ## Safety built in
 
 - The agent drafts; you decide and you send. Nothing is ever sent to anyone.
+- Chat can't close deals, delete anything or send anything. After it reads web content (research, a website, a search), it can't change or start anything in that reply, so text hidden in a page can't act through it.
+- Chat reads only the website saved on a lead, never an address it makes up.
+- Follow-up emails get the same checks as proposals. The greeting and sign-off are added by code, so no name is sent to the model.
+- **Chat messages are sent to the model as you type them.** Local models are tried first; if yours is off and a cloud key is set, the cloud answers.
 - A price outside the range in Settings is removed from a draft, and so are money amounts written into its text. The price lives in one field.
 - A proposal can't be approved without a price or with placeholder text left in. An approval applies only to the text you saw: editing withdraws it.
 - Review warnings flag timing promises, money in the text, talk of competitors and other leads' names. They can't tell whether a deliverable is something you offer, so read the draft.
@@ -137,7 +158,7 @@ All times are stored and returned as UTC. An agent run that was still active whe
 - Scraped web content is marked as untrusted in prompts, so instructions hidden in a website are ignored.
 - Source links the model invents are removed: only pages actually fetched count as sources. A claim without one shows as **unverified**.
 - Re-scoring and call prep use your local model first, because call notes are confidential.
-- A daily cap on agent runs (`DAILY_AGENT_RUN_LIMIT`) protects your free quotas.
+- Daily caps on agent runs (`DAILY_AGENT_RUN_LIMIT`) and chat replies (`CHAT_DAILY_LIMIT`) protect your free quotas.
 - Free-tier limits (HTTP 429) switch to the next provider instead of charging you.
 
 ## Tests
@@ -152,7 +173,7 @@ python -m pytest -q
 python -m app.evaluate --limit 2
 ```
 
-Runs call prep and a proposal over the 10 sample leads plus two awkward cases (a budget below your range, a vague brief) and saves what the agent wrote to `eval_runs/`. It uses your company settings and past proposals on a throwaway database. Leave out `--limit` for the full set, which takes over an hour on a local model. `--hard-cases` runs only the awkward two; `--research` adds research.
+Runs call prep, a proposal and a follow-up over the 10 sample leads plus two awkward cases (a budget below your range, a vague brief) and saves what the agent wrote to `eval_runs/`. It uses your company settings and past proposals on a throwaway database. Leave out `--limit` for the full set, which takes over an hour on a local model. `--hard-cases` runs only the awkward two; `--research` adds research.
 
 ## Database
 
@@ -160,6 +181,5 @@ Default is a local SQLite file (`founderos.db`), so there's nothing to install. 
 
 ## Not built yet (next weeks)
 
-- Week 5: Daily stale-lead check, follow-up drafts, CRO chat
 - Week 6: Company brain (knowledge + win/loss reviews)
 - Login (JWT). Until then, keep the server on your own machine only.

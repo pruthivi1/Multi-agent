@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select, update
@@ -9,6 +10,7 @@ from app.models import (
     AgentTaskStatus,
     Approval,
     ApprovalStatus,
+    EmailDraft,
     Interaction,
     Knowledge,
     Lead,
@@ -29,10 +31,11 @@ from app.schemas.lead import (
     LeadOut,
     LeadUpdate,
     PipelineSummary,
+    ProposalMetrics,
     ResearchOut,
     StageSummary,
 )
-from app.schemas.proposal import ProposalSummary
+from app.schemas.proposal import EmailSummary, ProposalSummary
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit
 
 STALE_AFTER_DAYS = 3
@@ -42,20 +45,31 @@ TASK_FIELDS = {
     "latest_score_task": "lead_score",
     "latest_call_prep_task": "call_prep",
     "latest_proposal_task": "proposal_draft",
+    "latest_follow_up_task": "follow_up",
 }
+
+
+def days_without_contact(lead: Lead) -> int:
+    """Since the last call, email or meeting, or since the lead was added if there was none."""
+    return (datetime.now(timezone.utc) - to_utc(lead.last_contact_at or lead.created_at)).days
 
 
 def _staleness(lead: Lead) -> tuple[int | None, bool]:
     if lead.stage not in OPEN_STAGES:
         return None, False
-    reference = to_utc(lead.last_contact_at or lead.created_at)
-    days = (datetime.now(timezone.utc) - reference).days
+    days = days_without_contact(lead)
     return days, days >= STALE_AFTER_DAYS
+
+
+def _reminder_due(lead: Lead) -> bool:
+    return (lead.stage in OPEN_STAGES and lead.next_follow_up_at is not None
+            and to_utc(lead.next_follow_up_at) <= datetime.now(timezone.utc))
 
 
 def to_out(lead: Lead) -> LeadOut:
     out = LeadOut.model_validate(lead)
     out.days_since_contact, out.is_stale = _staleness(lead)
+    out.follow_up_due = _reminder_due(lead)
     return out
 
 
@@ -96,6 +110,7 @@ def to_detail(db: Session, lead: Lead) -> LeadDetail:
         runs[field] = AgentTaskOut.model_validate(task) if task else None
     # Queried afresh: a draft made in the background isn't in an already loaded relationship.
     drafts = db.scalars(select(Proposal).where(Proposal.lead_id == lead.id).order_by(Proposal.version.desc()))
+    emails = db.scalars(select(EmailDraft).where(EmailDraft.lead_id == lead.id).order_by(EmailDraft.id.desc()))
     return LeadDetail(
         **base,
         contacts=lead.contacts,
@@ -104,6 +119,7 @@ def to_detail(db: Session, lead: Lead) -> LeadDetail:
         fit=_fit(db, lead),
         latest_call_prep=_call_prep(db, lead),
         proposals=[ProposalSummary.model_validate(p) for p in drafts],
+        emails=[EmailSummary.model_validate(e) for e in emails],
         **runs,
     )
 
@@ -136,7 +152,7 @@ def create_lead(db: Session, data: LeadCreate) -> Lead:
     return lead
 
 
-def update_lead(db: Session, lead: Lead, data: LeadUpdate) -> Lead:
+def update_lead(db: Session, lead: Lead, data: LeadUpdate, actor: str = "founder") -> Lead:
     changes = data.model_dump(exclude_unset=True)
     old_stage = lead.stage
     for field, value in changes.items():
@@ -146,7 +162,7 @@ def update_lead(db: Session, lead: Lead, data: LeadUpdate) -> Lead:
     details = {"fields": sorted(changes)}
     if "stage" in changes and changes["stage"] != old_stage:
         details["stage"] = {"from": old_stage.value, "to": lead.stage.value}
-    audit(db, actor="founder", action="lead.updated", entity_type="lead", entity_id=lead.id, details=details)
+    audit(db, actor=actor, action="lead.updated", entity_type="lead", entity_id=lead.id, details=details)
     db.commit()
     db.refresh(lead)
     return lead
@@ -159,21 +175,25 @@ def delete_lead(db: Session, lead: Lead) -> None:
     # the next lead this id, which would then show this lead's research runs.
     db.execute(update(AgentTask).where(AgentTask.lead_id == lead.id).values(lead_id=None))
     db.execute(update(Knowledge).where(Knowledge.lead_id == lead.id).values(lead_id=None))
-    # Proposal ids get reused too, so their approvals have to go with them.
-    proposal_ids = list(db.scalars(select(Proposal.id).where(Proposal.lead_id == lead.id)))
-    db.execute(sql_delete(Approval).where(Approval.item_type == "proposal", Approval.item_id.in_(proposal_ids)))
+    # Draft ids get reused too, so their approvals have to go with them.
+    for item_type, model in (("proposal", Proposal), ("email", EmailDraft)):
+        ids = list(db.scalars(select(model.id).where(model.lead_id == lead.id)))
+        db.execute(sql_delete(Approval).where(Approval.item_type == item_type, Approval.item_id.in_(ids)))
     db.delete(lead)
     db.commit()
 
 
-def add_interaction(db: Session, lead: Lead, data: InteractionIn) -> Interaction:
+def add_interaction(db: Session, lead: Lead, data: InteractionIn, actor: str = "founder") -> Interaction:
     when = to_utc(data.occurred_at or datetime.now(timezone.utc))
     item = Interaction(lead_id=lead.id, type=data.type, summary=data.summary, occurred_at=when)
     db.add(item)
     if data.type != "note":
         if lead.last_contact_at is None or when > to_utc(lead.last_contact_at):
             lead.last_contact_at = when
-    audit(db, actor="founder", action="interaction.logged", entity_type="lead", entity_id=lead.id,
+        # Contact made on or after the reminder's time settles it. A future reminder stays.
+        if lead.next_follow_up_at is not None and to_utc(lead.next_follow_up_at) <= when:
+            lead.next_follow_up_at = None
+    audit(db, actor=actor, action="interaction.logged", entity_type="lead", entity_id=lead.id,
           details={"type": data.type})
     db.commit()
     db.refresh(item)
@@ -196,6 +216,28 @@ def delete_contact(db: Session, lead: Lead, contact: LeadContact) -> None:
     db.commit()
 
 
+def _proposal_metrics(db: Session) -> ProposalMetrics:
+    """Two of the plan's targets: sent within 24 hours of the discovery call, and approved without
+    major edits (the text stayed at least 85% the agent's and the price wasn't changed)."""
+    metrics = ProposalMetrics()
+    proposals = db.scalars(
+        select(Proposal).join(Lead).where(Lead.workspace_id == DEFAULT_WORKSPACE_ID))
+    for p in proposals:
+        if p.sent_at:
+            sent = to_utc(p.sent_at)
+            calls = [to_utc(i.occurred_at) for i in p.lead.interactions
+                     if i.type in ("call", "meeting") and to_utc(i.occurred_at) <= sent]
+            if calls:  # without a logged call there is nothing to measure from
+                metrics.sent_after_call += 1
+                metrics.sent_within_24h += sent - max(calls) <= timedelta(hours=24)
+        if p.approved_at:
+            metrics.approved += 1
+            same_price = p.amount_inr == p.draft_amount_inr
+            alike = SequenceMatcher(None, p.draft_md, p.content_md, autojunk=False).ratio() >= 0.85
+            metrics.approved_with_few_edits += same_price and alike
+    return metrics
+
+
 def pipeline_summary(db: Session) -> PipelineSummary:
     leads = list_leads(db)
     stages = []
@@ -210,6 +252,8 @@ def pipeline_summary(db: Session) -> PipelineSummary:
         Approval.workspace_id == DEFAULT_WORKSPACE_ID, Approval.status == ApprovalStatus.pending))
     return PipelineSummary(
         pending_approvals=pending or 0,
+        due_reminders=sum(1 for l in open_leads if _reminder_due(l)),
+        proposal_metrics=_proposal_metrics(db),
         stages=stages,
         open_pipeline_value_inr=sum(l.deal_value_inr or 0 for l in open_leads),
         open_leads=len(open_leads),

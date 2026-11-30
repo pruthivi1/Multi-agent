@@ -41,10 +41,10 @@ export function useAgentRun({ task, start, onStarted, onFinished }) {
     };
   }, [running, taskId, onFinished]);
 
-  const run = () => {
+  const run = (input) => {
     setStarting(true);
     setStartError('');
-    start()
+    start(input)
       .then(onStarted, (e) => setStartError(errorText(e)))
       .finally(() => setStarting(false));
   };

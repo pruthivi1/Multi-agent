@@ -1,7 +1,7 @@
 """Run the CRO agent over a fixed set of sample leads and save what it wrote, to compare after a
 prompt or model change.
 
-    python -m app.evaluate                 call prep and a proposal for each sample lead
+    python -m app.evaluate                 call prep, a proposal and a follow-up for each sample lead
     python -m app.evaluate --limit 2       only the first two
     python -m app.evaluate --hard-cases    only the awkward ones
 
@@ -49,8 +49,8 @@ def read_company(url: str) -> tuple[tuple | None, list[tuple]]:
 
 
 def describe(action: str, lead_id: int, db) -> str:
-    from app.models import Lead, Proposal
-    from app.services import lead_service, proposal_service
+    from app.models import EmailDraft, Lead, Proposal
+    from app.services import email_service, lead_service, proposal_service
 
     detail = lead_service.to_detail(db, db.get(Lead, lead_id))
     if action == "research" and detail.latest_research:
@@ -66,6 +66,11 @@ def describe(action: str, lead_id: int, db) -> str:
         checks = [f"- {kind}: {item}" for kind, items in
                   (("Question", p.questions), ("Blocker", p.blockers), ("Warning", p.warnings)) for item in items]
         return "\n".join([f"**{p.title}** · price: {p.amount_inr}", "", p.content_md, "", *checks])
+    if action == "follow-up" and detail.emails:
+        e = email_service.to_out(db, db.get(EmailDraft, detail.emails[0].id))
+        checks = [f"- {kind}: {item}" for kind, items in
+                  (("Question", e.questions), ("Blocker", e.blockers), ("Warning", e.warnings)) for item in items]
+        return "\n".join([f"**{e.subject}**", "", e.body, "", *checks])
     return ""
 
 
@@ -85,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     from sqlalchemy import select
 
     from app.agent.call_prep import run_call_prep
+    from app.agent.follow_up import run_follow_up
     from app.agent.proposal import run_proposal
     from app.agent.research import run_research
     from app.agent.runs import execute_task, queue_task
@@ -110,7 +116,8 @@ def main(argv: list[str] | None = None) -> int:
         leads = [pair for pair in leads if pair[1] in HARD_CASES]
     leads = leads[: args.limit] if args.limit else leads
 
-    actions = [("call prep", "call_prep", run_call_prep), ("proposal", "proposal_draft", run_proposal)]
+    actions = [("call prep", "call_prep", run_call_prep), ("proposal", "proposal_draft", run_proposal),
+               ("follow-up", "follow_up", run_follow_up)]
     if args.research:
         actions.insert(0, ("research", "lead_research", run_research))
 

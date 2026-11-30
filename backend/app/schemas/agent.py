@@ -175,6 +175,16 @@ class ProposalDraft(BaseModel):
     questions: TextList = []
 
 
+class FollowUpDraft(BaseModel):
+    subject: str = Field(min_length=1)
+    body: str = Field(min_length=1)
+    questions: TextList = []
+
+
+class FollowUpRequest(BaseModel):
+    instruction: str | None = Field(default=None, max_length=300)  # what the founder wants it to say
+
+
 # --- Company context the agent reads on every run ---
 
 
@@ -195,6 +205,7 @@ class WorkspaceSettings(BaseModel):
     price_ranges_inr: PriceRange | None = None
     ideal_client_profile: str | None = None
     tone_of_voice: str | None = None
+    auto_follow_ups: bool | None = None  # draft follow-ups once a day; off until the founder turns it on
 
     @field_validator("name")
     @classmethod

@@ -14,11 +14,13 @@ next one, so you never get charged and rarely notice a limit.
 import json
 import logging
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx
 
 from app.core.config import Settings, get_settings
+from app.services.chat_stream import read_stream
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,18 @@ class ModelResult:
     skipped: list[str] | None = None  # providers tried first that didn't answer
 
 
+@dataclass
+class ChatRequest:
+    """Where to send a chat. All four providers accept the OpenAI chat format with tools."""
+
+    label: str
+    url: str
+    headers: dict
+    model: str
+    timeout: httpx.Timeout
+    extra: dict
+
+
 def _usage(reported: dict | None, input_key: str, output_key: str) -> dict | None:
     reported = reported or {}
     found = {"input_tokens": reported.get(input_key), "output_tokens": reported.get(output_key)}
@@ -66,6 +80,34 @@ def _parse_json(text: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
+def stream_chat_reply(provider: str, request: ChatRequest, messages: list[dict],
+                      tools: list[dict]) -> Iterator[tuple[str, object]]:
+    """Send one chat turn and yield the events described in chat_stream.read_stream."""
+    body = {"model": request.model, "messages": messages, "temperature": 0.3, "stream": True,
+            "stream_options": {"include_usage": True}, **({"tools": tools} if tools else {})}
+    # Not every server accepts the extra fields, so a refusal is retried without them.
+    attempts = [{**body, **request.extra}, body] if request.extra else [body]
+    try:
+        for i, attempt in enumerate(attempts):
+            with httpx.stream("POST", request.url, json=attempt, headers=request.headers,
+                              timeout=request.timeout) as r:
+                if r.status_code == 429:
+                    raise ProviderUnavailable(f"{request.label} rate limit reached (429)")
+                if r.status_code in (400, 422) and i + 1 < len(attempts):
+                    continue
+                if r.status_code != 200:
+                    r.read()
+                    raise ProviderUnavailable(f"{request.label} returned {r.status_code}: {r.text[:200]}")
+                yield from read_stream(r.iter_lines(), f"{provider}:{request.model}")
+                return
+    except httpx.ReadTimeout as e:
+        raise ProviderUnavailable(_too_slow(request.label)) from e
+    except httpx.HTTPError as e:
+        raise ProviderUnavailable(f"{request.label} not reachable at {request.url}: {e}") from e
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError) as e:
+        raise ProviderUnavailable(f"{request.label} sent a reply that could not be read: {e}") from e
+
+
 def _too_slow(who: str) -> str:
     return (f"{who} did not finish within {LOCAL_TIMEOUT.read / 60:.0f} minutes. "
             "Plug in your laptop, or try a smaller model that fits on your GPU.")
@@ -79,6 +121,9 @@ class OllamaProvider:
 
     def configured(self) -> bool:
         return bool(self.url and self.model)
+
+    def chat_request(self) -> ChatRequest:
+        return ChatRequest("Ollama", f"{self.url}/v1/chat/completions", {}, self.model, LOCAL_TIMEOUT, {})
 
     def complete_json(self, system: str, user: str) -> ModelResult:
         body = {
@@ -116,12 +161,17 @@ class LocalOpenAIProvider:
 
     def __init__(self, s: Settings):
         self.url, self.model, self.key = s.local_ai_url.rstrip("/"), s.local_ai_model, s.local_ai_api_key
+        self.chat_extra = s.local_chat_extra()
 
     def configured(self) -> bool:
         return bool(self.url and self.model)
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.key}"} if self.key else {}
+
+    def chat_request(self) -> ChatRequest:
+        return ChatRequest("The local model", f"{self.url}/chat/completions", self._headers(), self.model,
+                           LOCAL_TIMEOUT, self.chat_extra)
 
     def complete_json(self, system: str, user: str) -> ModelResult:
         # No response_format: support for it differs between servers. The prompt asks for JSON
@@ -174,6 +224,9 @@ class GroqProvider:
     def configured(self) -> bool:
         return bool(self.key and self.model)
 
+    def chat_request(self) -> ChatRequest:
+        return ChatRequest("Groq", self.endpoint, {"Authorization": f"Bearer {self.key}"}, self.model, TIMEOUT, {})
+
     def complete_json(self, system: str, user: str) -> ModelResult:
         body = {
             "model": self.model,
@@ -203,6 +256,10 @@ class GeminiProvider:
 
     def configured(self) -> bool:
         return bool(self.key and self.model)
+
+    def chat_request(self) -> ChatRequest:
+        return ChatRequest("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                           {"Authorization": f"Bearer {self.key}"}, self.model, TIMEOUT, {})
 
     def complete_json(self, system: str, user: str) -> ModelResult:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
@@ -261,6 +318,36 @@ class ModelChain:
             )
         failure = InvalidModelOutput if bad_output else AllProvidersFailed
         raise failure("All AI providers failed. " + " | ".join(errors))
+
+
+    def stream_chat(self, messages: list[dict], tools: list[dict]) -> Iterator[tuple[str, object]]:
+        """One model turn, streamed. See stream_chat_reply for the events.
+
+        Falls back to the next provider only while nothing has been shown to the founder.
+        """
+        errors = []
+        for p in self.providers:
+            if not p.configured():
+                continue
+            shown = False
+            try:
+                for kind, value in stream_chat_reply(p.name, p.chat_request(), messages, tools):
+                    shown = shown or kind == "text"
+                    if kind == "reply":
+                        value.skipped = [e[:200] for e in errors] or None
+                    yield kind, value
+                return
+            except ProviderUnavailable as e:
+                if shown:
+                    raise AllProvidersFailed(str(e)) from e
+                log.warning("Provider %s failed: %s", p.name, e)
+                errors.append(f"{p.name}: {e}")
+        if not errors:
+            raise AllProvidersFailed(
+                "No AI provider is configured. Set LOCAL_AI_MODEL (LM Studio) or OLLAMA_MODEL, "
+                "or add a Groq/Gemini key in .env."
+            )
+        raise AllProvidersFailed("All AI providers failed. " + " | ".join(errors))
 
 
 def get_model_chain(heavy: bool = False) -> ModelChain:

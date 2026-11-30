@@ -38,6 +38,8 @@ class Lead(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     lost_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A reminder set by the founder. Added after the first version (see core/database.py).
+    next_follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -50,6 +52,9 @@ class Lead(Base):
     )
     proposals: Mapped[list["Proposal"]] = relationship(  # noqa: F821 - defined in models/proposal.py
         back_populates="lead", cascade="all, delete-orphan", order_by="Proposal.version.desc()"
+    )
+    emails: Mapped[list["EmailDraft"]] = relationship(  # noqa: F821 - defined in models/proposal.py
+        back_populates="lead", cascade="all, delete-orphan", order_by="EmailDraft.id.desc()"
     )
 
 

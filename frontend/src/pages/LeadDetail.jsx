@@ -8,6 +8,8 @@ import LeadFormModal from '../components/sales/LeadFormModal';
 import LostReasonModal from '../components/sales/LostReasonModal';
 import AgentPanel from '../components/sales/AgentPanel';
 import ProposalsCard from '../components/sales/ProposalsCard';
+import EmailsCard from '../components/sales/EmailsCard';
+import ReminderField from '../components/sales/ReminderField';
 import { STAGES, contactAge, errorText, externalUrl, formatDateTime, formatINR, stageLabel } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
 import { useSales } from '../context/salesContext';
@@ -134,6 +136,7 @@ function LeadView({ id }) {
                 </div>
               ))}
             </dl>
+            <ReminderField lead={lead} onChanged={reload} />
             {lead.stage === 'lost' && (
               <p className="sales-warning"><strong>Lost:</strong> {lead.lost_reason || 'No reason recorded'}</p>
             )}
@@ -144,6 +147,7 @@ function LeadView({ id }) {
 
         <div className="lead-detail-column">
           {lead.proposals.length > 0 && <ProposalsCard proposals={lead.proposals} />}
+          {lead.emails.length > 0 && <EmailsCard emails={lead.emails} />}
           <AgentPanel lead={lead} onStarted={runStarted} onFinished={reload} />
           <ActivityCard lead={lead} onLogged={reload} />
         </div>
@@ -174,7 +178,7 @@ function LeadView({ id }) {
       {dialog === 'delete' && (
         <ConfirmModal
           title="Delete lead"
-          message={`Delete ${lead.company_name} with its contacts, activity, research and proposals? This can't be undone.`}
+          message={`Delete ${lead.company_name} with its contacts, activity, research and drafts? This can't be undone.`}
           confirmLabel="Delete lead"
           onClose={() => setDialog(null)}
           onConfirm={() =>

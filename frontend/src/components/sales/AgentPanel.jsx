@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { FileText, Gauge, MessageSquare, PhoneCall, Search } from 'lucide-react';
 import CallPrep from './CallPrep';
 import FitScore from './FitScore';
+import FollowUpModal from './FollowUpModal';
 import ResearchBrief from './ResearchBrief';
 import RunDetails from './RunDetails';
 import { useAgentRun } from './useAgentRun';
@@ -45,6 +46,14 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
   const score = useAgentRun(runOf('latest_score_task', salesService.startScore));
   const prep = useAgentRun(runOf('latest_call_prep_task', salesService.startCallPrep));
   const proposal = useAgentRun(runOf('latest_proposal_task', salesService.startProposal));
+  const followUp = useAgentRun({
+    task: lead.latest_follow_up_task,
+    start: (instruction) => salesService.startFollowUp(lead.id, instruction),
+    onStarted: (task) => onStarted('latest_follow_up_task', task),
+    onFinished,
+  });
+  const [askingFollowUp, setAskingFollowUp] = useState(false);
+  const waitingEmail = lead.emails.find((e) => e.status === 'draft');
   const missing = useMissingCompanyDetails();
   const brief = lead.latest_research;
   const newest = lead.proposals[0];
@@ -64,6 +73,7 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
       doing: 'Drafting a proposal from your notes and calls.',
       details: lead.latest_proposal_task,
     },
+    { run: followUp, name: 'follow-up draft', doing: 'Writing a follow-up email.', details: lead.latest_follow_up_task },
   ];
 
   return (
@@ -93,8 +103,14 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
         >
           <FileText size={14} /> {proposal.running ? 'Drafting…' : newest ? 'Draft new version' : 'Draft proposal'}
         </button>
-        <button type="button" className="sales-btn" disabled title="Coming in week 5">
-          <MessageSquare size={14} /> Draft follow-up
+        <button
+          type="button"
+          className="sales-btn"
+          disabled={followUp.busy}
+          onClick={() => setAskingFollowUp(true)}
+          title="The draft goes to Approvals. Nothing is sent."
+        >
+          <MessageSquare size={14} /> {followUp.running ? 'Writing…' : 'Draft follow-up'}
         </button>
       </div>
 
@@ -128,6 +144,11 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
             <Link to={`/sales/proposals/${newest.id}`}>Review the draft</Link>
           </p>
         )}
+        {!followUp.running && waitingEmail && (
+          <p className="sales-info">
+            A follow-up email is waiting for you. <Link to={`/sales/emails/${waitingEmail.id}`}>Review the email</Link>
+          </p>
+        )}
       </div>
 
       {lead.fit && <FitScore fit={lead.fit} />}
@@ -142,6 +163,17 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
       {runs.map(({ name, details }) => (
         <RunDetails key={name} task={details} title={`What the last ${name} did`} />
       ))}
+
+      {askingFollowUp && (
+        <FollowUpModal
+          company={lead.company_name}
+          onClose={() => setAskingFollowUp(false)}
+          onConfirm={(instruction) => {
+            setAskingFollowUp(false);
+            followUp.run(instruction);
+          }}
+        />
+      )}
     </section>
   );
 }

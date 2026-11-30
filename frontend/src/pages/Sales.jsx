@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { MessageSquare, Plus, Search } from 'lucide-react';
 import LeadCard from '../components/sales/LeadCard';
 import LeadFormModal from '../components/sales/LeadFormModal';
 import LostReasonModal from '../components/sales/LostReasonModal';
@@ -17,6 +17,7 @@ export default function Sales() {
   const [adding, setAdding] = useState(false);
   const [losing, setLosing] = useState(null); // lead waiting for a lost reason
   const [dropStage, setDropStage] = useState(null);
+  const [checking, setChecking] = useState(false);
   const { summary, refreshSummary } = useSales();
   const { addToast } = useApp();
   const navigate = useNavigate();
@@ -60,6 +61,28 @@ export default function Sales() {
       .finally(reload);
   };
 
+  const draftFollowUps = () => {
+    setChecking(true);
+    salesService
+      .checkFollowUps()
+      .then(
+        ({ queued, remaining, already_handled: handled, limit_reached: limit }) => {
+          if (queued) {
+            const more = remaining ? ` ${remaining} more can be drafted after these.` : '';
+            addToast(`Drafting ${queued} follow-up${queued > 1 ? 's' : ''}. They will appear in Approvals.${more}`, 'success');
+          } else if (limit) {
+            addToast("Today's agent run limit is reached.", 'warning');
+          } else {
+            addToast(handled ? 'No new draft: leads that need contact already have one.' : 'No lead needs a follow-up.', 'info');
+          }
+        },
+        (e) => addToast(errorText(e), 'warning'),
+      )
+      .finally(() => setChecking(false));
+  };
+
+  const metrics = summary?.proposal_metrics;
+
   const drop = (stage) => (e) => {
     e.preventDefault();
     setDropStage(null);
@@ -80,9 +103,19 @@ export default function Sales() {
           <h1>Sales Pipeline</h1>
           <p>
             {summary
-              ? `${formatINR(summary.open_pipeline_value_inr)} open across ${summary.open_leads} leads · ${summary.stale_leads} need follow-up`
+              ? `${formatINR(summary.open_pipeline_value_inr)} open across ${summary.open_leads} leads · ${summary.stale_leads} need follow-up` +
+                (summary.due_reminders ? ` · ${summary.due_reminders} reminder${summary.due_reminders > 1 ? 's' : ''} due` : '')
               : 'Drag a card, or use its menu, to move a lead to another stage'}
           </p>
+          {(metrics?.sent_after_call > 0 || metrics?.approved > 0) && (
+            <p>
+              {metrics.sent_after_call > 0 &&
+                `Proposals sent within 24 hours of a call: ${metrics.sent_within_24h} of ${metrics.sent_after_call}`}
+              {metrics.sent_after_call > 0 && metrics.approved > 0 && ' · '}
+              {metrics.approved > 0 &&
+                `Approved without major edits: ${metrics.approved_with_few_edits} of ${metrics.approved}`}
+            </p>
+          )}
         </div>
         <div className="sales-header-actions">
           <label className="sales-search">
@@ -95,6 +128,15 @@ export default function Sales() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
+          <button
+            type="button"
+            className="sales-btn"
+            onClick={draftFollowUps}
+            disabled={checking}
+            title="Draft emails for the leads that need contact most. Nothing is sent."
+          >
+            <MessageSquare size={14} /> Draft follow-ups
+          </button>
           <button type="button" className="ai-action-btn sales-primary" onClick={() => setAdding(true)}>
             <Plus size={16} /> Add lead
           </button>

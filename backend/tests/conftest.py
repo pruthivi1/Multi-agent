@@ -11,6 +11,7 @@ os.environ["GROQ_API_KEY"] = ""
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["LOCAL_AI_MODEL"] = ""
 os.environ["OLLAMA_MODEL"] = ""
+os.environ["FOLLOW_UP_CHECK_MINUTES"] = "0"  # no background timer during tests
 
 from fastapi.testclient import TestClient  # noqa: E402
 

@@ -52,12 +52,15 @@ export default function Approvals() {
   const approve = (item) =>
     salesService.approve(item.id, item.revision).then(() => after(`Approved. Send it to ${item.company_name}, then mark it as sent.`));
 
+  const what = (item) => (item.item_type === 'email' ? 'email' : 'proposal');
+  const pathOf = (item) => `/sales/${item.item_type === 'email' ? 'emails' : 'proposals'}/${item.item_id}`;
+
   const approveNow = (item) => {
     setBusyId(item.id);
     setError('');
     approve(item)
       .catch(async (e) => {
-        await load(); // the proposal may have changed since this list was loaded
+        await load(); // the draft may have changed since this list was loaded
         setError(errorText(e));
       })
       .finally(() => setBusyId(null));
@@ -94,8 +97,8 @@ export default function Approvals() {
       {items !== null && shown.length === 0 && (
         <div className="dashboard-card">
           <p className="sales-text">
-            {filter === 'pending' ? 'Nothing is waiting for you.' : 'Nothing here yet.'} Proposals appear here when you
-            draft them from a lead in <Link to="/sales">Sales</Link>.
+            {filter === 'pending' ? 'Nothing is waiting for you.' : 'Nothing here yet.'} Proposals and follow-up emails
+            appear here when they are drafted from <Link to="/sales">Sales</Link>.
           </p>
         </div>
       )}
@@ -105,18 +108,19 @@ export default function Approvals() {
           <article key={item.id} className={`dashboard-card approval-card ${item.status}`}>
             <div className="approval-top">
               <div>
-                <span className="chip">Proposal</span>
+                <span className="chip">{item.item_type === 'email' ? 'Email' : 'Proposal'}</span>
                 <span className="sales-muted"> From the CRO Agent</span>
               </div>
               <div className="approval-top">
-                <strong>{formatINR(item.amount_inr)}</strong>
+                {item.item_type === 'proposal' && <strong>{formatINR(item.amount_inr)}</strong>}
                 <span className={`status-chip ${item.status}`}>{LABELS[item.status]}</span>
               </div>
             </div>
 
             <h2>
-              <Link to={`/sales/proposals/${item.proposal_id}`}>
-                {item.company_name}: {item.title} (v{item.version})
+              <Link to={pathOf(item)}>
+                {item.company_name}: {item.title}
+                {item.version !== null && ` (v${item.version})`}
               </Link>
             </h2>
             <p className="sales-text">{item.preview}</p>
@@ -131,7 +135,7 @@ export default function Approvals() {
                 {item.decided_at && ` · Decided ${formatDateTime(item.decided_at)}`}
               </span>
               <div className="sales-header-actions">
-                <Link to={`/sales/proposals/${item.proposal_id}`} className="sales-btn">
+                <Link to={pathOf(item)} className="sales-btn">
                   {item.status === 'pending' ? 'Review and edit' : 'Open'}
                 </Link>
                 {item.status === 'pending' && (
@@ -158,6 +162,7 @@ export default function Approvals() {
 
       {dialog?.type === 'approve' && (
         <ApproveModal
+          what={what(dialog.item)}
           company={dialog.item.company_name}
           warnings={dialog.item.warnings}
           onClose={() => { setDialog(null); load(); }}
@@ -166,6 +171,7 @@ export default function Approvals() {
       )}
       {dialog?.type === 'reject' && (
         <RejectModal
+          what={what(dialog.item)}
           company={dialog.item.company_name}
           onClose={() => { setDialog(null); load(); }}
           onConfirm={(note) => salesService.reject(dialog.item.id, dialog.item.revision, note).then(() => after('Rejected'))}

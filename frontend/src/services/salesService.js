@@ -19,6 +19,8 @@ export const salesService = {
   startScore: (id) => api.post(`/sales/leads/${id}/score`),
   startCallPrep: (id) => api.post(`/sales/leads/${id}/call-prep`),
   startProposal: (id) => api.post(`/sales/leads/${id}/proposal`),
+  startFollowUp: (id, instruction) => api.post(`/sales/leads/${id}/follow-up`, { instruction }),
+  checkFollowUps: () => api.post('/sales/follow-ups/check'),
   getTask: (taskId) => api.get(`/sales/agent-tasks/${taskId}`),
 
   getProposal: (id) => api.get(`/sales/proposals/${id}`),
@@ -26,6 +28,10 @@ export const salesService = {
   proposalPdf: (id) => api.post(`/sales/proposals/${id}/pdf`, null, { responseType: 'blob', timeout: 30000 }),
   markSent: (id) => api.post(`/sales/proposals/${id}/sent`),
   saveAsTemplate: (id) => api.post(`/sales/proposals/${id}/template`),
+
+  getEmail: (id) => api.get(`/sales/emails/${id}`),
+  updateEmail: (id, patch) => api.patch(`/sales/emails/${id}`, patch),
+  markEmailSent: (id) => api.post(`/sales/emails/${id}/sent`),
 
   listApprovals: () => api.get('/approvals'),
   approve: (approvalId, revision) => api.post(`/approvals/${approvalId}/approve`, { revision }),

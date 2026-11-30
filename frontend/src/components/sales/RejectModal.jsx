@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Modal from './Modal';
 import { errorText } from './salesUtils';
 
-export default function RejectModal({ company, onConfirm, onClose }) {
+export default function RejectModal({ what, company, onConfirm, onClose }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -18,7 +18,7 @@ export default function RejectModal({ company, onConfirm, onClose }) {
   };
 
   return (
-    <Modal title={`Reject the proposal for ${company}`} onClose={onClose}>
+    <Modal title={`Reject the ${what} for ${company}`} onClose={onClose}>
       <form onSubmit={submit} className="sales-form">
         <label>
           What needs to change? (optional)

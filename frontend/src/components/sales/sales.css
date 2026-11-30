@@ -232,6 +232,16 @@
   margin-top: 2px;
   overflow-wrap: anywhere;
 }
+.lead-card-due {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--warning-bg);
+  color: #92400E;
+  border-radius: 6px;
+  padding: 1px 7px;
+}
 .lead-card.stale .lead-card-age,
 .stale-text {
   color: #B91C1C !important;
@@ -579,6 +589,118 @@ a.sales-btn {
   cursor: pointer;
 }
 
+.reminder-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: #64748B;
+}
+.reminder-field input {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-main);
+  padding: 4px 8px;
+  border: 1px solid #CBD5E1;
+  border-radius: var(--border-radius-sm);
+}
+.email-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin-top: 8px;
+}
+
+/* CRO agent chat */
+.chat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: calc(100vh - 210px);
+  min-height: 420px;
+}
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+.chat-message {
+  max-width: min(760px, 88%);
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.chat-message.user {
+  align-self: flex-end;
+  background: var(--primary-gradient);
+  color: #FFFFFF;
+  white-space: pre-wrap;
+}
+.chat-message.assistant {
+  align-self: flex-start;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.chat-message .markdown {
+  color: #1E293B;
+}
+.chat-message .markdown > :first-child {
+  margin-top: 0;
+}
+.chat-message .markdown > :last-child {
+  margin-bottom: 0;
+}
+.chat-tools {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.chat-tools li {
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: var(--primary-light);
+  color: #3730A3;
+}
+.chat-tools li.refused {
+  background: var(--warning-bg);
+  color: #92400E;
+}
+.chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chat-input {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.chat-input textarea {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13.5px;
+  padding: 10px 14px;
+  border: 1px solid #CBD5E1;
+  border-radius: 12px;
+  resize: none;
+}
+
 .timeline {
   list-style: none;
   margin-top: 14px;
@@ -694,5 +816,10 @@ a.sales-btn {
 @media (max-width: 600px) {
   .sales-form-grid {
     grid-template-columns: 1fr;
+  }
+  /* The page header is tall on a phone: keep the message box within reach. */
+  .chat-card {
+    height: 62vh;
+    min-height: 320px;
   }
 }

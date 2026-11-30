@@ -1,10 +1,17 @@
 // The same small Markdown subset the PDF understands: headings, lists and **bold**.
-// Text is rendered as React elements, never as HTML.
+// Chat replies may also use *italics*. Text is rendered as React elements, never as HTML.
 
-function inline(text) {
-  return text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
-    part.startsWith('**') && part.endsWith('**') && part.length > 4 ? <strong key={i}>{part.slice(2, -2)}</strong> : part,
-  );
+const BOLD = /(\*\*[^*]+\*\*)/;
+const BOLD_OR_ITALIC = /(\*\*[^*]+\*\*|\*(?!\s)[^*]+(?<!\s)\*)/;
+
+function inline(text, italics) {
+  return text.split(italics ? BOLD_OR_ITALIC : BOLD).map((part, i) => {
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (italics && part.length > 2 && part.startsWith('*') && part.endsWith('*') && !part.startsWith('**')) {
+      return <em key={i}>{part.slice(1, -1)}</em>;
+    }
+    return part;
+  });
 }
 
 function toBlocks(text) {
@@ -14,17 +21,18 @@ function toBlocks(text) {
     const line = raw.trim();
     const heading = line.match(/^#{1,6}\s+(.*)/);
     const bullet = line.match(/^[-*•]\s+(.*)/);
-    const numbered = line.match(/^\d+[.)]\s+(.*)/);
+    const numbered = line.match(/^(\d+)[.)]\s+(.*)/);
     if (heading) {
       blocks.push({ type: 'h', text: heading[1] });
       open = null;
     } else if (bullet || numbered) {
       const type = bullet ? 'ul' : 'ol';
       if (open?.type !== type) {
-        open = { type, lines: [] };
+        // A numbered list interrupted by bullets carries on from its own number.
+        open = { type, lines: [], start: numbered ? Number(numbered[1]) : undefined };
         blocks.push(open);
       }
-      open.lines.push((bullet || numbered)[1]);
+      open.lines.push(bullet ? bullet[1] : numbered[2]);
     } else if (!line) {
       open = null;
     } else {
@@ -38,14 +46,14 @@ function toBlocks(text) {
   return blocks;
 }
 
-export default function Markdown({ text }) {
+export default function Markdown({ text, italics = false }) {
   return (
     <div className="markdown">
       {toBlocks(text).map((block, i) => {
-        if (block.type === 'h') return <h3 key={i}>{inline(block.text)}</h3>;
-        if (block.type === 'p') return <p key={i}>{inline(block.lines.join(' '))}</p>;
-        const List = block.type;
-        return <List key={i}>{block.lines.map((l, j) => <li key={j}>{inline(l)}</li>)}</List>;
+        if (block.type === 'h') return <h3 key={i}>{inline(block.text, italics)}</h3>;
+        if (block.type === 'p') return <p key={i}>{inline(block.lines.join(' '), italics)}</p>;
+        const items = block.lines.map((l, j) => <li key={j}>{inline(l, italics)}</li>);
+        return block.type === 'ol' ? <ol key={i} start={block.start}>{items}</ol> : <ul key={i}>{items}</ul>;
       })}
     </div>
   );
