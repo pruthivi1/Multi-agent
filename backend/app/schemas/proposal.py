@@ -1,9 +1,10 @@
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.proposal import ApprovalStatus, EmailStatus, ProposalStatus, ReviewStatus
-from app.schemas.common import UtcDatetime
+from app.schemas.common import UtcDatetime, to_utc
 
 
 class ProposalSummary(BaseModel):
@@ -17,6 +18,37 @@ class ProposalSummary(BaseModel):
     created_at: UtcDatetime
     approved_at: UtcDatetime | None
     sent_at: UtcDatetime | None
+    recorded: bool = False
+
+    @field_validator("recorded", mode="before")
+    @classmethod
+    def _older_rows(cls, value):
+        return bool(value)
+
+
+class PastProposalIn(BaseModel):
+    """A proposal the founder sent before it was in the app."""
+
+    title: str = Field(min_length=1, max_length=200)
+    amount_inr: int | None = Field(default=None, ge=0)
+    sent_at: datetime
+    content: str = Field(default="", max_length=50_000)
+    add_to_activity: bool = True  # also log it as an email on that date
+
+    @field_validator("title")
+    @classmethod
+    def _not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("cannot be empty")
+        return value.strip()
+
+    @field_validator("sent_at")
+    @classmethod
+    def _in_the_past(cls, value):
+        value = to_utc(value)
+        if value > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise ValueError("cannot be in the future")
+        return value
 
 
 class ProposalOut(ProposalSummary):

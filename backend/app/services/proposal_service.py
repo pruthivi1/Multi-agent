@@ -2,12 +2,14 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Interaction, Knowledge, Lead, LeadStage, Proposal, ProposalStatus
-from app.schemas.proposal import ProposalOut, ProposalSummary, ProposalUpdate
-from app.services import approval_service
+from app.models import Approval, Interaction, Knowledge, Lead, LeadStage, Proposal, ProposalStatus
+from app.schemas.common import to_utc
+from app.schemas.lead import InteractionIn
+from app.schemas.proposal import PastProposalIn, ProposalOut, ProposalSummary, ProposalUpdate
+from app.services import approval_service, lead_service
 from app.services.approval_service import Conflict
 from app.services.privacy import redact
 from app.services.proposal_checks import price_problem, rupees, strip_amounts, text_findings
@@ -91,6 +93,56 @@ def mark_sent(db: Session, proposal: Proposal) -> Proposal:
     return proposal
 
 
+def _activity_note(proposal: Proposal) -> str:
+    return f"Sent proposal version {proposal.version}: {proposal.title}"
+
+
+def record_past(db: Session, lead: Lead, data: PastProposalIn) -> Proposal:
+    """Add a proposal sent earlier, with its real date, so reviews see the true timeline. The lead's
+    stage is left alone."""
+    version = 1 + (db.scalar(select(func.max(Proposal.version)).where(Proposal.lead_id == lead.id)) or 0)
+    content = data.content.strip()
+    proposal = Proposal(
+        lead_id=lead.id, version=version, title=data.title, draft_md=content, content_md=content,
+        draft_amount_inr=data.amount_inr, amount_inr=data.amount_inr, status=ProposalStatus.sent,
+        sent_at=data.sent_at, recorded=True, questions=[],
+    )
+    db.add(proposal)
+    db.flush()
+    lead_service.answer_proposals(db, lead)
+    audit(db, actor="founder", action="proposal.recorded", entity_type="lead", entity_id=lead.id,
+          details={"proposal_id": proposal.id, "version": version})
+    if data.add_to_activity:  # commits everything above with it
+        lead_service.add_interaction(db, lead, InteractionIn(
+            type="email", summary=_activity_note(proposal), occurred_at=data.sent_at))
+    else:
+        db.commit()
+    db.refresh(proposal)
+    return proposal
+
+
+def remove_recorded(db: Session, proposal: Proposal) -> None:
+    """Take back a record entered by mistake, with the activity line it added."""
+    if not proposal.recorded:
+        raise Conflict("Only a proposal you recorded yourself can be removed.")
+    lead = proposal.lead
+    note, sent = _activity_note(proposal), to_utc(proposal.sent_at)
+    logged = next((i for i in lead.interactions
+                   if i.type == "email" and i.summary == note and to_utc(i.occurred_at) == sent), None)
+    if logged:
+        lead.interactions.remove(logged)
+        if lead.last_contact_at and to_utc(lead.last_contact_at) == sent:
+            lead.last_contact_at = max(
+                (to_utc(i.occurred_at) for i in lead.interactions if i.type != "note"), default=None)
+    audit(db, actor="founder", action="proposal.removed", entity_type="lead", entity_id=lead.id,
+          details={"proposal_id": proposal.id, "version": proposal.version})
+    db.execute(delete(Approval).where(Approval.item_type == ITEM, Approval.item_id == proposal.id))
+    lead.proposals.remove(proposal)  # delete-orphan removes the row
+    db.flush()
+    lead_service.answer_proposals(db, lead)
+    db.commit()
+
+
 def _template_title(proposal: Proposal) -> str:
     return f"{proposal.title} (v{proposal.version})"[:200]
 
@@ -98,6 +150,8 @@ def _template_title(proposal: Proposal) -> str:
 def save_as_template(db: Session, proposal: Proposal) -> Knowledge:
     if proposal.status == ProposalStatus.draft:
         raise Conflict("Approve the proposal before saving it as a template.")
+    if not proposal.content_md.strip():
+        raise Conflict("There is no text to save. Record the proposal with its text to use it as a template.")
     title = _template_title(proposal)
     existing = db.scalar(select(Knowledge).where(Knowledge.lead_id == proposal.lead_id, Knowledge.title == title))
     if existing:

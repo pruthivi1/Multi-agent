@@ -26,6 +26,8 @@ export const salesService = {
   startObjections: (id) => api.post(`/sales/leads/${id}/objections`),
   getTask: (taskId) => api.get(`/sales/agent-tasks/${taskId}`),
 
+  recordProposal: (leadId, body) => api.post(`/sales/leads/${leadId}/proposals/past`, body),
+  removeProposal: (id) => api.delete(`/sales/proposals/${id}`),
   getProposal: (id) => api.get(`/sales/proposals/${id}`),
   updateProposal: (id, patch) => api.patch(`/sales/proposals/${id}`, patch),
   proposalPdf: (id) => api.post(`/sales/proposals/${id}/pdf`, null, { responseType: 'blob', timeout: 30000 }),

@@ -1246,11 +1246,38 @@ body {
 @media (max-width: 1280px) {
   .middle-grid,
   .bottom-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr); /* plain 1fr lets a wide card push past a phone screen */
   }
 }
 
 /* Five KPI cards need more room than four, so they wrap earlier. */
+/* Settings: a menu beside the panel, stacked on a narrow screen */
+.settings-grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 24px;
+  align-items: flex-start;
+}
+.settings-grid > * {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A clickable activity row */
+.activity-link {
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 @media (max-width: 1399px) {
   .metrics-grid {
     grid-template-columns: repeat(3, 1fr);

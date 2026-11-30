@@ -12,6 +12,7 @@ ADDED_COLUMNS = {
     "lead_research": ["summary_sources", "company_size", "decision_makers", "unknowns"],
     "leads": ["next_follow_up_at"],
     "knowledge": ["embedding", "embedding_model"],
+    "proposals": ["recorded"],
 }
 
 

@@ -24,6 +24,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 .sales-primary {
@@ -730,6 +731,11 @@ a.sales-btn {
 }
 .knowledge-card .approval-footer {
   margin-top: 4px;
+}
+
+.chat-picker {
+  flex: 0 1 340px;
+  min-width: 0;
 }
 
 .timeline {

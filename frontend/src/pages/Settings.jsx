@@ -57,7 +57,7 @@ export default function Settings() {
         </p>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: '24px', alignItems: 'flex-start' }}>
+      <div className="settings-grid">
         {/* Navigation Sidebar */}
         <div className="dashboard-card" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
           {[

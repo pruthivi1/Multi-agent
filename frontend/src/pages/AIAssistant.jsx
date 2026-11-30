@@ -2,8 +2,10 @@
 // The AI Assistant, switched to the CRO agent.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Send, Square } from 'lucide-react';
+import { Plus, Send, Square, Trash2 } from 'lucide-react';
+import ConfirmModal from '../components/sales/ConfirmModal';
 import Markdown from '../components/sales/Markdown';
+import { formatDate } from '../components/sales/salesUtils';
 import { useSales } from '../context/salesContext';
 import { chatStore } from '../services/chatStore';
 import '../components/sales/sales.css';
@@ -58,12 +60,20 @@ function Reply({ message }) {
 }
 
 export default function AIAssistant() {
-  const { messages, busy } = useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot);
+  const { conversationId, messages, chats, busy, error } = useSyncExternalStore(
+    chatStore.subscribe,
+    chatStore.getSnapshot,
+  );
   const [input, setInput] = useState('');
+  const [removing, setRemoving] = useState(false);
   const [params, setParams] = useSearchParams();
   const { refreshSummary } = useSales();
   const end = useRef(null);
   const asked = params.get('q'); // a question typed on the Home page
+
+  useEffect(() => {
+    chatStore.start();
+  }, []);
 
   useEffect(() => {
     if (!asked) return;
@@ -96,18 +106,47 @@ export default function AIAssistant() {
             anything.
           </p>
         </div>
-        <button type="button" className="sales-btn" onClick={chatStore.reset} disabled={messages.length === 0}>
-          <Plus size={14} /> New chat
-        </button>
+        <div className="sales-header-actions">
+          {chats.length > 0 && (
+            <select
+              className="stage-select chat-picker"
+              aria-label="Past chats"
+              value={conversationId ?? ''}
+              disabled={busy}
+              onChange={(e) => chatStore.open(Number(e.target.value) || null)}
+            >
+              <option value="">New chat</option>
+              {chats.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {formatDate(c.updated_at)} · {c.title}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" className="sales-btn" onClick={() => chatStore.newChat()} disabled={busy || messages.length === 0}>
+            <Plus size={14} /> New chat
+          </button>
+          {conversationId && (
+            <button type="button" className="sales-btn danger-outline" onClick={() => setRemoving(true)} disabled={busy}>
+              <Trash2 size={14} /> Delete
+            </button>
+          )}
+        </div>
       </div>
 
       <section className="dashboard-card chat-card">
         <div className="chat-messages" aria-live="polite">
-          {messages.length === 0 && (
+          {error && (
+            <div className="sales-error sales-banner" role="alert">
+              <span>{error}</span>
+              <button type="button" className="sales-btn" onClick={() => chatStore.start()}>Try again</button>
+            </div>
+          )}
+          {messages.length === 0 && !error && (
             <>
               <p className="sales-muted">
                 Your local model answers first. Notes and calls it reads have email addresses, phone numbers and contact
-                names removed.
+                names removed. Chats are saved on this computer.
               </p>
               <div className="chat-suggestions">
                 {SUGGESTIONS.map((s) => (
@@ -160,6 +199,16 @@ export default function AIAssistant() {
           )}
         </form>
       </section>
+
+      {removing && (
+        <ConfirmModal
+          title="Delete chat"
+          message="Delete this conversation? Anything the agent changed or drafted stays. This can't be undone."
+          confirmLabel="Delete chat"
+          onClose={() => setRemoving(false)}
+          onConfirm={() => chatStore.remove(conversationId).then(() => setRemoving(false))}
+        />
+      )}
     </div>
   );
 }

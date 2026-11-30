@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Download, RefreshCw, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import ApproveModal from '../components/sales/ApproveModal';
 import ConfirmModal from '../components/sales/ConfirmModal';
 import Markdown from '../components/sales/Markdown';
@@ -31,7 +31,7 @@ function Editor({ id }) {
   const [task, setTask] = useState(null); // the lead's latest drafting run
   const [exporting, setExporting] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'approve' | 'reject' | 'sent' | 'regenerate'
+  const [dialog, setDialog] = useState(null); // 'approve' | 'reject' | 'sent' | 'regenerate' | 'remove'
   const { refreshSummary } = useSales();
   const { addToast } = useApp();
   const navigate = useNavigate();
@@ -171,7 +171,7 @@ function Editor({ id }) {
             onClick={() => (dirty ? setDialog('regenerate') : regenerate())}
             title="Draft a new version from the latest notes and calls"
           >
-            <RefreshCw size={14} /> {redraft.running ? 'Drafting…' : 'Regenerate'}
+            <RefreshCw size={14} /> {redraft.running ? 'Drafting…' : proposal.recorded ? 'Draft new version' : 'Regenerate'}
           </button>
           <button type="button" className="sales-btn" disabled={exporting || dirty} title={saveFirst} onClick={exportPdf}>
             <Download size={14} /> Export PDF
@@ -185,6 +185,11 @@ function Editor({ id }) {
               title="The agent copies the structure and tone of past proposals"
             >
               {proposal.saved_as_template ? 'Saved as template' : 'Save as template'}
+            </button>
+          )}
+          {proposal.recorded && (
+            <button type="button" className="sales-btn danger-outline" onClick={() => setDialog('remove')}>
+              <Trash2 size={14} /> Remove record
             </button>
           )}
         </div>
@@ -207,20 +212,22 @@ function Editor({ id }) {
         />
       )}
 
-      <div className="proposal-grid">
-        <section className="dashboard-card">
-          <h2 className="card-title-text">Agent’s draft</h2>
-          <p className="sales-muted">
-            {formatDateTime(proposal.created_at)} · {proposal.model_used || 'unknown model'}
-          </p>
-          <p className="proposal-price">{formatINR(proposal.draft_amount_inr)}</p>
-          {proposal.price_reason && <p className="sales-muted">Why this price: {proposal.price_reason}</p>}
-          <Markdown text={proposal.draft_md} />
-        </section>
+      <div className={proposal.recorded ? undefined : 'proposal-grid'}>
+        {!proposal.recorded && (
+          <section className="dashboard-card">
+            <h2 className="card-title-text">Agent’s draft</h2>
+            <p className="sales-muted">
+              {formatDateTime(proposal.created_at)} · {proposal.model_used || 'unknown model'}
+            </p>
+            <p className="proposal-price">{formatINR(proposal.draft_amount_inr)}</p>
+            {proposal.price_reason && <p className="sales-muted">Why this price: {proposal.price_reason}</p>}
+            <Markdown text={proposal.draft_md} />
+          </section>
+        )}
 
         <section className="dashboard-card">
           <div className="card-header-row">
-            <h2 className="card-title-text">Your version</h2>
+            <h2 className="card-title-text">{proposal.recorded ? 'What you sent' : 'Your version'}</h2>
             <button type="button" className="sales-btn" onClick={() => setPreview((v) => !v)}>
               {preview ? 'Edit' : 'Preview'}
             </button>
@@ -246,7 +253,11 @@ function Editor({ id }) {
               </>
             )}
             {locked ? (
-              <span className="sales-muted">A sent proposal can’t be changed. Regenerate to start a new version.</span>
+              <span className="sales-muted">
+                {proposal.recorded
+                  ? 'Recorded from your own records. To correct it, remove the record and enter it again.'
+                  : 'A sent proposal can’t be changed. Regenerate to start a new version.'}
+              </span>
             ) : (
               <div className="sales-form-actions">
                 {proposal.status === 'approved' && dirty && <span className="sales-muted">Saving withdraws your approval.</span>}
@@ -285,6 +296,21 @@ function Editor({ id }) {
           tone="primary"
           onClose={() => setDialog(null)}
           onConfirm={() => inDialog(() => salesService.markSent(proposal.id), 'Marked as sent')}
+        />
+      )}
+      {dialog === 'remove' && (
+        <ConfirmModal
+          title="Remove record"
+          message={`Remove version ${proposal.version} from ${proposal.company_name}, with the activity line it added? This can't be undone.`}
+          confirmLabel="Remove record"
+          onClose={() => setDialog(null)}
+          onConfirm={() =>
+            salesService.removeProposal(proposal.id).then(() => {
+              refreshSummary();
+              addToast('Record removed', 'success');
+              navigate(`/sales/leads/${proposal.lead_id}`);
+            })
+          }
         />
       )}
       {dialog === 'regenerate' && (

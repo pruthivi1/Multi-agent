@@ -1,6 +1,6 @@
 # FounderOS Backend
 
-FastAPI backend for FounderOS. This version covers all six weeks of the CRO agent plan:
+FastAPI backend for FounderOS. This version covers all six weeks of the CRO agent plan, plus recording proposals you sent earlier and saved chat history:
 
 - Leads, contacts, interactions and the sales pipeline
 - Workspace settings (your services, price range, ideal client, tone) that the agent reads
@@ -95,6 +95,14 @@ In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localho
 
 **Past proposals** (Settings → Company & Sales, or **Save as template** on an approved proposal) show the agent your structure and tone. It reads the two newest.
 
+**Proposals you already sent:** on a lead, press **Record a past one** and enter the title, the date and time you sent it, and the price. The text is optional.
+
+- Deal reviews use that date in their timeline. The lead's stage doesn't change.
+- Leave the activity box ticked to log it as an email on that date. Untick it if you already logged that email.
+- On a closed lead, the proposal sent last is marked accepted or declined. If a review is already written, press **Write again**.
+- Records don't count towards the proposal targets on the Sales board, which measure work done in the app.
+- A record can't be edited. Open it, press **Remove record** and enter it again.
+
 **Follow-ups:**
 
 - On a lead, press **Draft follow-up** and say what it should do, or on the Sales board press **Draft follow-ups** for the 3 leads that need contact most.
@@ -110,7 +118,7 @@ In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localho
 - **Negotiation help** on a lead gives answers on price, team size and timeline and compares you with others they may consider. **Save this answer** keeps a good one.
 - Every agent run looks up the closest entries in the company brain and reads them as lessons. Proposals and follow-ups get them with prices and other clients' names removed.
 
-**Chat** (AI Assistant in the sidebar): ask which leads to focus on, or ask it to look up a lead, move it to another open stage, log a call, set a reminder, research a company or start a draft, and search or add to the company brain.
+**Chat** (AI Assistant in the sidebar): ask which leads to focus on, or ask it to look up a lead, move it to another open stage, log a call, set a reminder, research a company or start a draft, and search or add to the company brain. Conversations are saved in the local database: pick an earlier one from the list above the chat, or delete it. The model reads the last 10 messages of the conversation you're in. A reply you stop is saved as far as it got.
 
 **What the brief contains:** summary, company size, decision makers, pain points, news, tech stack, talking points, open questions, fit score and the pages read. **What the run did** (pages, searches, model, tokens) is listed under the brief.
 
@@ -138,6 +146,8 @@ The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/worksp
 | POST | `/api/v1/sales/proposals/{id}/pdf` | PDF of the current text, stamped DRAFT until approved |
 | POST | `/api/v1/sales/proposals/{id}/sent` | Record that you sent it |
 | POST | `/api/v1/sales/proposals/{id}/template` | Save it as a past proposal |
+| POST | `/api/v1/sales/leads/{id}/proposals/past` | Record a proposal sent earlier, with `title`, `sent_at`, and optional `amount_inr`, `content`, `add_to_activity` |
+| DELETE | `/api/v1/sales/proposals/{id}` | Remove a record you entered. Refused for any other proposal |
 | GET | `/api/v1/approvals?status=` | The approval queue |
 | POST | `/api/v1/approvals/{id}/approve` or `/reject` | Decide, with the proposal's `revision` |
 | GET / POST / DELETE | `/api/v1/knowledge/proposals[/{id}]` | Past proposals |
@@ -145,7 +155,9 @@ The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/worksp
 | POST | `/api/v1/sales/follow-ups/check` | Draft follow-ups for the leads that need contact most |
 | GET / PATCH | `/api/v1/sales/emails/{id}` | Read or edit an email draft |
 | POST | `/api/v1/sales/emails/{id}/sent` | Record that you sent it |
-| POST | `/api/v1/sales/agent/chat` | Chat with the agent, streamed as server-sent events |
+| POST | `/api/v1/sales/agent/chat` | Chat with the agent, streamed as server-sent events. Send `message`, and `conversation_id` to continue one |
+| GET | `/api/v1/sales/agent/chats` | The 50 most recent conversations |
+| GET / DELETE | `/api/v1/sales/agent/chats/{id}` | Read or delete a conversation |
 | POST | `/api/v1/sales/leads/{id}/close` | Close as won or lost, with an optional `reason`; starts a review |
 | POST | `/api/v1/sales/leads/{id}/review` | Draft a closed deal's review again |
 | GET / PATCH | `/api/v1/sales/reviews/{id}` | Read or edit a deal review |
@@ -168,6 +180,7 @@ All times are stored and returned as UTC. An agent run that was still active whe
 - A quote in a deal review shows the words are in your records, not that they prove the reason.
 - Follow-up emails get the same checks as proposals. The greeting and sign-off are added by code, so no name is sent to the model.
 - **Chat messages are sent to the model as you type them.** Local models are tried first; if yours is off and a cloud key is set, the cloud answers.
+- Chat history is stored as you typed it, in `founderos.db`. Deleting a chat removes it; the run log keeps a shortened copy of each question with email addresses and phone numbers removed.
 - A price outside the range in Settings is removed from a draft, and so are money amounts written into its text. The price lives in one field.
 - A proposal can't be approved without a price or with placeholder text left in. An approval applies only to the text you saw: editing withdraws it.
 - Review warnings flag timing promises, money in the text, talk of competitors and other leads' names. They can't tell whether a deliverable is something you offer, so read the draft.

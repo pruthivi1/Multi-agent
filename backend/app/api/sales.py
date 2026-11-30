@@ -27,8 +27,8 @@ from app.schemas.lead import (
     PipelineSummary,
     ResearchOut,
 )
-from app.schemas.proposal import ActivityItem
-from app.services import activity_service, approval_service, follow_up_check, lead_service
+from app.schemas.proposal import ActivityItem, PastProposalIn, ProposalSummary
+from app.services import activity_service, approval_service, follow_up_check, lead_service, proposal_service
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, get_workspace
 
 router = APIRouter(prefix="/sales", tags=["sales (CRO agent)"])
@@ -188,6 +188,12 @@ def review_deal(lead_id: int, background: BackgroundTasks, db: Session = Depends
 def objections(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Likely objections with answers, and a comparison with competitors."""
     return _start_run(lead_id, "objections", run_objections, background, db)
+
+
+@router.post("/leads/{lead_id}/proposals/past", response_model=ProposalSummary, status_code=status.HTTP_201_CREATED)
+def record_past_proposal(lead_id: int, data: PastProposalIn, db: Session = Depends(get_db)):
+    """Record a proposal you sent before it was in the app, with the date you sent it."""
+    return proposal_service.record_past(db, _lead_or_404(lead_id, db), data)
 
 
 @router.get("/activity", response_model=list[ActivityItem])

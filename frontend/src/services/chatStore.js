@@ -1,40 +1,80 @@
-// The CRO agent conversation. It lives outside React so that a slow reply keeps arriving while
-// you look at other pages. Kept in this browser tab only.
+// The CRO agent conversation on screen. It lives outside React so that a slow reply keeps arriving
+// while you look at other pages. Conversations are saved by the backend; this browser only
+// remembers which one was open.
 import api from './api';
 
-const KEY = 'cro-chat';
-const HISTORY_SENT = 10;
+const KEY = 'cro-chat-open';
 const listeners = new Set();
 let controller = null;
-let nextId = Date.now();
+let nextId = -1; // messages not yet read back from the backend
+let loading = null; // the conversation being fetched, if any
 
-function load() {
+function remember(id) {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(KEY)) ?? [];
-    // A reload ends any reply that was still arriving.
-    return saved.map((m) => (m.pending ? { ...m, pending: false, error: 'Stopped when the page reloaded.' } : m));
+    if (id) localStorage.setItem(KEY, String(id));
+    else localStorage.removeItem(KEY);
   } catch {
-    return [];
+    // Without storage the next visit starts on a new chat.
   }
 }
 
-let state = { messages: load(), busy: false };
-
-function set(next) {
-  state = next;
+function remembered() {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(state.messages.slice(-60)));
+    return Number(localStorage.getItem(KEY)) || null;
   } catch {
-    // Without storage the chat lasts until the page is reloaded.
+    return null;
   }
+}
+
+let state = { conversationId: null, messages: [], chats: [], busy: false, error: '' };
+
+function set(change) {
+  state = { ...state, ...change };
   listeners.forEach((listener) => listener());
 }
 
 const patch = (id, change) =>
-  set({ ...state, messages: state.messages.map((m) => (m.id === id ? { ...m, ...change(m) } : m)) });
+  set({ messages: state.messages.map((m) => (m.id === id ? { ...m, ...change(m) } : m)) });
+
+const unreachable = "Can't reach the backend. Check that it is running on port 8000.";
+
+const fromServer = (m) => ({ id: m.id, role: m.role, text: m.content, tools: m.tools, error: m.error });
+
+function refreshList() {
+  return api.get('/sales/agent/chats').then(
+    (chats) => set({ chats }),
+    () => {}, // the open conversation reports an unreachable backend
+  );
+}
+
+function fetchConversation(id) {
+  loading = api
+    .get(`/sales/agent/chats/${id}`)
+    .then(
+      (conversation) => {
+        remember(conversation.id);
+        set({ conversationId: conversation.id, messages: conversation.messages.map(fromServer), error: '' });
+      },
+      (e) => {
+        if (e.status === 404) {
+          remember(null);
+          set({ conversationId: null, messages: [], error: '' });
+        } else {
+          set({ error: e.status ? String(e.message) : unreachable });
+        }
+      },
+    )
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
 
 function apply(id, event) {
-  if (event.type === 'text') patch(id, (m) => ({ text: m.text + event.delta, thinking: false }));
+  if (event.type === 'conversation') {
+    remember(event.id);
+    set({ conversationId: event.id });
+  } else if (event.type === 'text') patch(id, (m) => ({ text: m.text + event.delta, thinking: false }));
   else if (event.type === 'thinking') patch(id, () => ({ thinking: true }));
   else if (event.type === 'tool') {
     patch(id, (m) => ({ tools: [...m.tools, { name: event.name, summary: event.summary, ok: event.ok }] }));
@@ -53,7 +93,7 @@ async function stream(body, signal, onEvent) {
     });
   } catch (e) {
     if (signal.aborted) throw e;
-    throw new Error("Can't reach the backend. Check that it is running on port 8000.", { cause: e });
+    throw new Error(unreachable, { cause: e });
   }
   if (!response.ok) {
     const detail = await response.json().then((d) => d.detail, () => null);
@@ -86,23 +126,41 @@ export const chatStore = {
   },
   getSnapshot: () => state,
 
-  send(text) {
+  // Called when the chat page opens: show the last conversation and the list of earlier ones.
+  start() {
+    refreshList();
+    const id = state.conversationId ?? remembered();
+    // A reply still arriving is already on screen and newer than the saved copy.
+    if (id && !state.busy && !loading) fetchConversation(id);
+  },
+
+  open(id) {
+    if (state.busy) return;
+    if (!id) {
+      this.newChat();
+      return;
+    }
+    fetchConversation(id);
+  },
+
+  async send(text) {
     const message = text.trim();
     if (!message || state.busy) return;
-    const history = state.messages
-      .filter((m) => m.text)
-      .slice(-HISTORY_SENT)
-      .map((m) => ({ role: m.role, content: m.text.slice(0, 12000) }));
-    const question = { id: (nextId += 1), role: 'user', text: message };
-    const reply = { id: (nextId += 1), role: 'assistant', text: '', tools: [], pending: true, startedAt: Date.now() };
-    set({ messages: [...state.messages, question, reply], busy: true });
+    set({ busy: true, error: '' });
+    // A question sent while the page is still opening belongs after the saved messages.
+    if (loading) await loading;
+    else if (!state.conversationId && remembered()) await fetchConversation(remembered());
+    const question = { id: (nextId -= 1), role: 'user', text: message };
+    const reply = { id: (nextId -= 1), role: 'assistant', text: '', tools: [], pending: true, startedAt: Date.now() };
+    set({ messages: [...state.messages, question, reply] });
     controller = new AbortController();
     const { signal } = controller;
-    stream({ message, history }, signal, (event) => apply(reply.id, event))
+    stream({ message, conversation_id: state.conversationId }, signal, (event) => apply(reply.id, event))
       .catch((e) => patch(reply.id, () => ({ error: signal.aborted ? 'Stopped.' : e.message })))
       .finally(() => {
         patch(reply.id, () => ({ pending: false, thinking: false }));
-        set({ ...state, busy: false });
+        set({ busy: false });
+        refreshList();
       });
   },
 
@@ -110,8 +168,19 @@ export const chatStore = {
     controller?.abort();
   },
 
-  reset() {
-    controller?.abort();
-    set({ ...state, messages: [] });
+  newChat() {
+    if (state.busy) return;
+    remember(null);
+    set({ conversationId: null, messages: [], error: '' });
+  },
+
+  remove(id) {
+    return api.delete(`/sales/agent/chats/${id}`).then(() => {
+      if (state.conversationId === id) {
+        remember(null);
+        set({ conversationId: null, messages: [] });
+      }
+      return refreshList();
+    });
   },
 };

@@ -13,7 +13,11 @@ from app.models.proposal import (
     ReviewStatus,
 )
 
+from app.models.chat import ChatConversation, ChatMessage
+
 __all__ = [
+    "ChatConversation",
+    "ChatMessage",
     "DealReview",
     "ReviewStatus",
     "EmailDraft",

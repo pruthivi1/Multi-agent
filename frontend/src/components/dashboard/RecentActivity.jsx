@@ -1,21 +1,12 @@
 // src/components/dashboard/RecentActivity.jsx
+// Recent sales events, read from the backend's log.
 import { useEffect, useState } from 'react';
-import {
-  Sparkles, ArrowRight, Megaphone, Users, Briefcase, Code2, ClipboardList, FileText, Mail, PhoneCall, Search, Target,
-} from 'lucide-react';
-import { mockRecentActivities } from '../../data/mockDashboard';
+import { Sparkles, ArrowRight, ClipboardList, FileText, Mail, PhoneCall, Search, Target } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { timeAgo } from '../sales/salesUtils';
 import { salesService } from '../../services/salesService';
 
-const iconMap = {
-  Megaphone,
-  Users,
-  Briefcase,
-  Code2,
-};
-
-const SALES_LOOK = {
+const LOOK = {
   proposal: { icon: FileText, color: 'purple' },
   email: { icon: Mail, color: 'blue' },
   review: { icon: ClipboardList, color: 'orange' },
@@ -27,30 +18,19 @@ const ROWS = 5;
 
 export default function RecentActivity() {
   const navigate = useNavigate();
-  const [sales, setSales] = useState([]);
+  const [items, setItems] = useState(null);
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     let stopped = false;
-    salesService.activity(3).then(
-      (items) => !stopped && setSales(items),
-      () => {}, // the Pipeline Value card already says when the backend is offline
+    salesService.activity(ROWS).then(
+      (data) => !stopped && setItems(data),
+      () => !stopped && setOffline(true),
     );
     return () => {
       stopped = true;
     };
   }, []);
-
-  // Real sales events first; the rest of the card is still demonstration data.
-  const rows = [
-    ...sales.map((item) => ({
-      id: `sales-${item.id}`,
-      time: timeAgo(item.at),
-      text: item.text,
-      actionRoute: item.link,
-      ...SALES_LOOK[item.kind],
-    })),
-    ...mockRecentActivities.map((act) => ({ ...act, icon: iconMap[act.icon] })),
-  ].slice(0, ROWS);
 
   return (
     <div className="dashboard-card">
@@ -62,7 +42,7 @@ export default function RecentActivity() {
           <span className="card-title-text">Recent Activity</span>
         </div>
         <button
-          onClick={() => navigate('/reports')}
+          onClick={() => navigate('/sales')}
           className="card-action-link"
           style={{ background: 'none', border: 'none' }}
         >
@@ -71,21 +51,20 @@ export default function RecentActivity() {
       </div>
 
       <div className="activity-list">
-        {rows.map((act) => {
-          const IconComp = act.icon || Sparkles;
+        {offline && <p className="activity-text">The backend is offline.</p>}
+        {items?.length === 0 && (
+          <p className="activity-text">Nothing yet. Add a lead or log a call in Sales and it appears here.</p>
+        )}
+        {items?.map((item) => {
+          const { icon: Icon, color } = LOOK[item.kind] ?? LOOK.lead;
           return (
-            <div
-              key={act.id}
-              className="activity-item"
-              onClick={() => act.actionRoute && navigate(act.actionRoute)}
-              style={{ cursor: act.actionRoute ? 'pointer' : 'default' }}
-            >
-              <span className="activity-time">{act.time}</span>
-              <span className={`activity-icon-badge ${act.color}`}>
-                <IconComp size={13} />
+            <button key={item.id} type="button" className="activity-item activity-link" onClick={() => navigate(item.link)}>
+              <span className="activity-time">{timeAgo(item.at)}</span>
+              <span className={`activity-icon-badge ${color}`}>
+                <Icon size={13} />
               </span>
-              <span className="activity-text">{act.text}</span>
-            </div>
+              <span className="activity-text">{item.text}</span>
+            </button>
           );
         })}
       </div>

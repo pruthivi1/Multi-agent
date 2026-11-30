@@ -192,24 +192,26 @@ def update_lead(db: Session, lead: Lead, data: LeadUpdate, actor: str = "founder
 
 def _closing_effects(db: Session, lead: Lead) -> None:
     """The last sent proposal gets the client's answer, and nothing is left waiting on a closed deal."""
-    answer = ProposalStatus.accepted if lead.stage == LeadStage.won else ProposalStatus.rejected
-    answered = list(db.scalars(select(Proposal).where(
-        Proposal.lead_id == lead.id,
-        Proposal.status.in_([ProposalStatus.sent, ProposalStatus.accepted, ProposalStatus.rejected]))
-        .order_by(Proposal.version.desc())))
-    if answered:
-        answered[0].status = answer
+    answer_proposals(db, lead)
     lead.next_follow_up_at = None
     for item_type, model in (("proposal", Proposal), ("email", EmailDraft)):
         ids = list(db.scalars(select(model.id).where(model.lead_id == lead.id)))
         approval_service.withdraw(db, item_type, ids, "The deal was closed")
 
 
-def _reopening_effects(db: Session, lead: Lead) -> None:
-    for proposal in db.scalars(select(Proposal).where(
-            Proposal.lead_id == lead.id,
-            Proposal.status.in_([ProposalStatus.accepted, ProposalStatus.rejected]))):
+def answer_proposals(db: Session, lead: Lead) -> None:
+    """The proposal sent last carries the client's answer once the deal is closed. Any other sent one,
+    and all of them while the deal is open, are simply "sent". Doesn't commit."""
+    sent = sorted(db.scalars(select(Proposal).where(Proposal.lead_id == lead.id, Proposal.sent_at.is_not(None))),
+                  key=lambda p: (to_utc(p.sent_at), p.version))
+    for proposal in sent:
         proposal.status = ProposalStatus.sent
+    if sent and lead.stage not in OPEN_STAGES:
+        sent[-1].status = ProposalStatus.accepted if lead.stage == LeadStage.won else ProposalStatus.rejected
+
+
+def _reopening_effects(db: Session, lead: Lead) -> None:
+    answer_proposals(db, lead)
     ids = list(db.scalars(select(DealReview.id).where(DealReview.lead_id == lead.id)))
     approval_service.withdraw(db, "review", ids, "The deal was reopened")
 
@@ -283,7 +285,7 @@ def _proposal_metrics(db: Session) -> ProposalMetrics:
     proposals = db.scalars(
         select(Proposal).join(Lead).where(Lead.workspace_id == DEFAULT_WORKSPACE_ID))
     for p in proposals:
-        if p.sent_at:
+        if p.sent_at and not p.recorded:  # the targets measure work done in the app
             sent = to_utc(p.sent_at)
             calls = [to_utc(i.occurred_at) for i in p.lead.interactions
                      if i.type in ("call", "meeting") and to_utc(i.occurred_at) <= sent]

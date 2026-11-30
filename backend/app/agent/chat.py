@@ -1,7 +1,7 @@
 """CRO agent chat: answer the founder, calling tools as needed, and stream what happens.
 
 Chat uses the light model order (local first) because it reads notes and calls. Each reply is
-logged as an agent task like every other run.
+logged as an agent task like every other run, and each conversation is saved.
 """
 
 import logging
@@ -16,7 +16,7 @@ from app.agent.runs import AGENT, execute_task
 from app.agent.tools import Toolbox
 from app.core import database
 from app.models import AgentTask, AgentTaskStatus
-from app.services import knowledge_service, lead_service
+from app.services import chat_history, knowledge_service, lead_service
 from app.services.model_provider import AllProvidersFailed, get_model_chain
 from app.services.privacy import redact
 from app.services.proposal_checks import rupees
@@ -86,18 +86,33 @@ def _start_runs(queued: list) -> None:
         threading.Thread(target=work, name="chat-runs", daemon=True).start()
 
 
-def chat_events(message: str, history: list[dict]) -> Iterator[dict]:
-    """Events for the browser: thinking, text, tool, error and finally done."""
+STOPPED = "Stopped before the reply was finished"
+
+
+def chat_events(message: str, conversation_id: int | None = None) -> Iterator[dict]:
+    """Events for the browser: conversation, then thinking, text, tool, error and finally done."""
     db = database.SessionLocal()
+    conversation = chat_history.get(db, conversation_id) if conversation_id else None
+    if conversation is None:
+        conversation = chat_history.start(db, message)
+    # What was said before, from the database: the browser doesn't get to rewrite it.
+    earlier = chat_history.messages(db, conversation.id)
+    history = [{"role": m.role, "content": m.content} for m in earlier if m.content]
+    founder_said = [m.content for m in earlier if m.role == "user"] + [message]
+    chat_history.add(db, conversation, "user", message)  # saved even if the reply fails
+    # The reply takes its place now, so one still being stopped stays ahead of the next question.
+    reply_id = chat_history.add(db, conversation, "assistant", "", error=STOPPED).id
     task = AgentTask(workspace_id=DEFAULT_WORKSPACE_ID, agent=AGENT, task_type="chat",
                      status=AgentTaskStatus.running, input={"message": redact(message)[:500]})
     db.add(task)
     db.commit()
-    task_id = task.id
+    task_id, conversation_id, title = task.id, conversation.id, conversation.title
     trace: dict = {"tools": [], "model_calls": []}
-    toolbox = Toolbox(db, [m["content"] for m in history if m["role"] == "user"] + [message])
-    outcome, model_used = (AgentTaskStatus.failed, "Stopped before the reply was finished"), None
+    toolbox = Toolbox(db, founder_said)
+    said_text, done_tools = "", []
+    outcome, model_used = (AgentTaskStatus.failed, STOPPED), None
     try:
+        yield {"type": "conversation", "id": conversation_id, "title": title}
         messages = [{"role": "system", "content": system_prompt(db, message)}, *history[-MAX_HISTORY:],
                     {"role": "user", "content": message}]
         chain = get_model_chain(heavy=False)
@@ -111,8 +126,10 @@ def chat_events(message: str, history: list[dict]) -> Iterator[dict]:
                         yield {"type": "thinking"}
                 elif kind == "text":
                     if said and first_text:  # separate it from what an earlier step said
+                        said_text += "\n\n"
                         yield {"type": "text", "delta": "\n\n"}
                     said, first_text = True, False
+                    said_text += value
                     yield {"type": "text", "delta": value}
                 else:
                     reply = value
@@ -133,10 +150,13 @@ def chat_events(message: str, history: list[dict]) -> Iterator[dict]:
                 result = toolbox.run(call.name, call.arguments)
                 trace["tools"].append({"tool": call.name, "input": redact(call.arguments)[:300],
                                        "result": result.summary[:300] if result.ok else f"refused: {result.summary}"[:300]})
-                yield {"type": "tool", "name": call.name, "summary": result.summary, "ok": result.ok}
+                done_tools.append({"name": call.name, "summary": result.summary, "ok": result.ok})
+                yield {"type": "tool", **done_tools[-1]}
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result.content})
         else:
-            yield {"type": "text", "delta": f"\n\nI stopped after {MAX_STEPS} steps. Ask me a narrower question."}
+            stopped = f"\n\nI stopped after {MAX_STEPS} steps. Ask me a narrower question."
+            said_text += stopped
+            yield {"type": "text", "delta": stopped}
         outcome = (AgentTaskStatus.succeeded, None)
     except AllProvidersFailed as e:
         outcome = (AgentTaskStatus.failed, str(e))
@@ -151,6 +171,7 @@ def chat_events(message: str, history: list[dict]) -> Iterator[dict]:
         task.status, task.error = outcome
         task.model_used, task.trace = model_used, trace
         task.finished_at = datetime.now(timezone.utc)
+        chat_history.finish(db, reply_id, said_text.strip(), done_tools, outcome[1])
         db.commit()
         db.close()
         _start_runs(toolbox.queued)  # after the reply, so chat and drafting don't fight for the model

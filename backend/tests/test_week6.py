@@ -557,10 +557,12 @@ def test_chat_saves_a_lesson_but_not_after_web_content(client, monkeypatch, no_r
     ("Save that.", "we offer a free prototype", True),  # said in an earlier message
 ])
 def test_chat_saves_only_the_founders_own_words(client, monkeypatch, no_runs, said, content, saved):
-    history = [{"role": "user", "content": "Note that we offer a free prototype"},
-               {"role": "assistant", "content": "It builds trust."}] if said == "Save that." else []
+    earlier = None
+    if said == "Save that.":  # the agent's own wording in that turn must not count
+        earlier = ask(client, monkeypatch, "It builds trust.",
+                      message="Note that we offer a free prototype")[1].conversation
     events, talk = ask(client, monkeypatch, [("save_knowledge", {"kind": "offer", "title": "T", "content": content})],
-                       "Ok.", message=said, history=history)
+                       "Ok.", message=said, conversation=earlier)
     assert events[0]["ok"] is saved
     assert len(client.get(BRAIN).json()) == saved
     if not saved:

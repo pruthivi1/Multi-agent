@@ -43,6 +43,8 @@ class Proposal(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Entered by the founder from their own records: sent before it was in the app, not drafted here.
+    recorded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     lead: Mapped["Lead"] = relationship(back_populates="proposals")  # noqa: F821
 

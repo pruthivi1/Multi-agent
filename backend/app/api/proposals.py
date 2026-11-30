@@ -57,6 +57,14 @@ def edit_proposal(proposal_id: int, data: ProposalUpdate, db: Session = Depends(
     return proposal_service.to_out(db, _apply(lambda: proposal_service.update(db, proposal, data)))
 
 
+@proposals.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_proposal(proposal_id: int, db: Session = Depends(get_db)):
+    """Only for a past proposal you recorded yourself, in case of a mistake."""
+    proposal = _proposal_or_404(proposal_id, db)
+    _apply(lambda: proposal_service.remove_recorded(db, proposal))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @proposals.post("/{proposal_id}/pdf")
 def proposal_pdf(proposal_id: int, db: Session = Depends(get_db)):
     """Built from the current text each time. Unapproved proposals are stamped DRAFT."""

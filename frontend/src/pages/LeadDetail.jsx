@@ -156,7 +156,7 @@ function LeadView({ id }) {
           {(isClosed(lead.stage) || lead.reviews.length > 0) && (
             <DealReviews lead={lead} onStarted={runStarted} onFinished={reload} />
           )}
-          {lead.proposals.length > 0 && <ProposalsCard proposals={lead.proposals} />}
+          <ProposalsCard lead={lead} onChanged={reload} />
           {lead.emails.length > 0 && <EmailsCard emails={lead.emails} />}
           <AgentPanel lead={lead} onStarted={runStarted} onFinished={reload} />
           <ActivityCard lead={lead} onLogged={reload} />
