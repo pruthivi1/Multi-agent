@@ -12,6 +12,16 @@ import { useSales } from '../context/salesContext';
 import { salesService } from '../services/salesService';
 import '../components/sales/sales.css';
 
+// What each kind of draft is called, where it opens and what approving it does.
+const TYPES = {
+  proposal: { label: 'Proposal', path: 'proposals' },
+  email: { label: 'Email', path: 'emails' },
+  review: { label: 'Deal review', path: 'reviews' },
+};
+const pathOf = (item) => `/sales/${TYPES[item.item_type].path}/${item.item_id}`;
+const consequence = (item) =>
+  item.item_type === 'review' ? 'Approving saves it to the company brain, where the agent will use it.' : undefined;
+
 const FILTERS = ['pending', 'approved', 'rejected', 'all'];
 const LABELS = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Replaced', all: 'All' };
 
@@ -50,10 +60,14 @@ export default function Approvals() {
   };
 
   const approve = (item) =>
-    salesService.approve(item.id, item.revision).then(() => after(`Approved. Send it to ${item.company_name}, then mark it as sent.`));
+    salesService.approve(item.id, item.revision).then(() =>
+      after(
+        item.item_type === 'review'
+          ? 'Saved to the company brain.'
+          : `Approved. Send it to ${item.company_name}, then mark it as sent.`,
+      ),
+    );
 
-  const what = (item) => (item.item_type === 'email' ? 'email' : 'proposal');
-  const pathOf = (item) => `/sales/${item.item_type === 'email' ? 'emails' : 'proposals'}/${item.item_id}`;
 
   const approveNow = (item) => {
     setBusyId(item.id);
@@ -74,7 +88,7 @@ export default function Approvals() {
       <div className="sales-header">
         <div>
           <h1>Founder Approval Center</h1>
-          <p>Drafts from your agents wait here. Approving marks a draft ready; you send it yourself.</p>
+          <p>Drafts from your agents wait here. Nothing is sent: you send emails and proposals yourself.</p>
         </div>
         <div className="sales-header-actions">
           {FILTERS.map((f) => (
@@ -97,8 +111,8 @@ export default function Approvals() {
       {items !== null && shown.length === 0 && (
         <div className="dashboard-card">
           <p className="sales-text">
-            {filter === 'pending' ? 'Nothing is waiting for you.' : 'Nothing here yet.'} Proposals and follow-up emails
-            appear here when they are drafted from <Link to="/sales">Sales</Link>.
+            {filter === 'pending' ? 'Nothing is waiting for you.' : 'Nothing here yet.'} Proposals, follow-up emails and
+            deal reviews appear here when they are drafted from <Link to="/sales">Sales</Link>.
           </p>
         </div>
       )}
@@ -108,7 +122,7 @@ export default function Approvals() {
           <article key={item.id} className={`dashboard-card approval-card ${item.status}`}>
             <div className="approval-top">
               <div>
-                <span className="chip">{item.item_type === 'email' ? 'Email' : 'Proposal'}</span>
+                <span className="chip">{TYPES[item.item_type].label}</span>
                 <span className="sales-muted"> From the CRO Agent</span>
               </div>
               <div className="approval-top">
@@ -119,7 +133,7 @@ export default function Approvals() {
 
             <h2>
               <Link to={pathOf(item)}>
-                {item.company_name}: {item.title}
+                {item.item_type === 'review' ? item.title : `${item.company_name}: ${item.title}`}
                 {item.version !== null && ` (v${item.version})`}
               </Link>
             </h2>
@@ -162,7 +176,8 @@ export default function Approvals() {
 
       {dialog?.type === 'approve' && (
         <ApproveModal
-          what={what(dialog.item)}
+          what={TYPES[dialog.item.item_type].label.toLowerCase()}
+          consequence={consequence(dialog.item)}
           company={dialog.item.company_name}
           warnings={dialog.item.warnings}
           onClose={() => { setDialog(null); load(); }}
@@ -171,7 +186,7 @@ export default function Approvals() {
       )}
       {dialog?.type === 'reject' && (
         <RejectModal
-          what={what(dialog.item)}
+          what={TYPES[dialog.item.item_type].label.toLowerCase()}
           company={dialog.item.company_name}
           onClose={() => { setDialog(null); load(); }}
           onConfirm={(note) => salesService.reject(dialog.item.id, dialog.item.revision, note).then(() => after('Rejected'))}

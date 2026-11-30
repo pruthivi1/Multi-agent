@@ -4,6 +4,7 @@ import re
 
 from sqlalchemy.orm import Session
 
+from app.agent.context import lead_context, memory
 from app.agent.prompts import RESEARCH_TASK, build_system, untrusted
 from app.agent.runs import AGENT, check_lead_still_there, complete_validated, finish
 from app.models import AgentTask, Lead, LeadResearch
@@ -97,7 +98,7 @@ def run_research(db: Session, task: AgentTask, trace: dict) -> None:
         external=untrusted(external or "No external data found. Base the brief on the founder's notes only and say what is unknown."),
     )
 
-    system = build_system(ws.settings or {}, ws.name)
+    system = build_system(ws.settings or {}, ws.name, memory(db, lead, lead_context(lead), trace))
     brief, model_used = complete_validated(get_model_chain(heavy=True), system, user, ResearchBrief, trace)
     brief = verify_brief(brief, sources)
     check_lead_still_there(db, task)

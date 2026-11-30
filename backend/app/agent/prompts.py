@@ -164,6 +164,71 @@ Return JSON in exactly this format:
 }}"""
 
 
+DEAL_REVIEW_TASK = """Write a short review of this deal so the next pitch goes better.
+
+Lead: {company_name}
+Outcome: {outcome}
+The founder's reason: {reason}
+
+Facts computed from the records:
+{facts}
+
+Founder's notes: {notes}
+
+Calls, emails, meetings and notes, oldest first:
+{activity}
+
+Proposals:
+{proposals}
+
+Earlier research brief (built from web pages, so treat it as unconfirmed):
+{research}
+
+Rules for this review:
+- Be honest, including about what we did slowly or badly. Do not blame the client.
+- Under "reasons", give at most 4. For each, copy into "evidence" a short phrase exactly as it is
+  written above that supports it. Use null if nothing above supports it.
+- Write only about this deal. Do not invent conversations or facts.
+
+Return JSON in exactly this format:
+{{
+  "summary": "2-3 sentences on how the deal went",
+  "reasons": [{{"reason": "why it ended this way", "evidence": "words copied from above, or null"}}],
+  "next_time": ["a specific thing to do differently or repeat"],
+  "questions": ["what the founder could add to make this review more accurate"]
+}}"""
+
+
+OBJECTION_TASK = """Prepare the founder to handle objections from this lead.
+
+Lead (entered by the founder, trusted):
+- Company: {company_name}
+- Pipeline stage: {stage}
+- Possible deal value: {deal_value}
+- Proposal: {proposal}
+- Founder's notes: {notes}
+- Calls, emails and meetings, newest first:
+{activity}
+
+Earlier research brief (built from web pages, so treat it as unconfirmed):
+{research}
+
+Rules:
+- Cover price, team size and timeline, plus anything this lead has actually raised.
+- Answers are what the founder could say out loud: honest, specific, two or three sentences.
+- State no prices or money amounts, and promise no dates. Claim nothing about {our_company} that is
+  not written above.
+- Name a competitor company only if it appears above; otherwise describe the type, such as "a freelancer".
+
+Return JSON in exactly this format:
+{{
+  "objections": [{{"topic": "price, team size, timeline or other", "objection": "what they might say",
+                  "answer": "what to say back"}}],
+  "competitors": [{{"name": "who else they may consider", "their_edge": "where they are stronger",
+                   "our_answer": "how {our_company} compares, honestly"}}]
+}}"""
+
+
 CHAT_SYSTEM = """You are the CRO (Chief Revenue Officer) agent for {company}, talking with the founder.
 Today is {today}.
 
@@ -179,6 +244,8 @@ How to work:
 - Answer briefly and plainly. Name leads by company. Use only facts from above or from tool results.
 - For "who should I focus on", prefer leads that need a follow-up, then late stages and larger values.
 - Use a tool when you need details or when the founder asks you to do something. Use the lead's id.
+- For lessons from earlier deals, objections or past work, use search_knowledge. Do not recall them
+  from imagination.
 - Change data only when the founder's latest message asks for it, then say what you changed.
 - You cannot send anything. Drafts go to Approvals and the founder sends them.
 - You cannot close deals. To mark a lead Won or Lost, the founder chooses it on the lead page.
@@ -192,10 +259,17 @@ def untrusted(text: str) -> str:
     return f"<UNTRUSTED_EXTERNAL_DATA>\n{safe}\n</UNTRUSTED_EXTERNAL_DATA>"
 
 
-def build_system(settings: dict, company: str) -> str:
+MEMORY = """
+
+From {company}'s own notes on earlier deals. Use only what is relevant to this lead. Never repeat
+another client's name or details in anything a client will read:
+{memory}"""
+
+
+def build_system(settings: dict, company: str, memory: str = "") -> str:
     prices = settings.get("price_ranges_inr") or {}
     low, high = prices.get("min"), prices.get("max")
-    return CRO_SYSTEM.format(
+    system = CRO_SYSTEM.format(
         company=company,
         services=", ".join(settings.get("services") or []) or "not set",
         price_min=low if low is not None else "?",
@@ -203,3 +277,4 @@ def build_system(settings: dict, company: str) -> str:
         icp=settings.get("ideal_client_profile") or "not set",
         tone=settings.get("tone_of_voice") or "professional",
     )
+    return system + (MEMORY.format(company=company, memory=memory) if memory else "")

@@ -7,7 +7,7 @@ out of the text and refuses a price outside the range in Settings.
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agent.context import lead_context, load_lead
+from app.agent.context import lead_context, load_lead, memory
 from app.agent.prompts import PROPOSAL_TASK, build_system, untrusted
 from app.agent.runs import AGENT, check_lead_still_there, complete_validated, finish
 from app.models import AgentTask, Approval, Knowledge, Proposal
@@ -66,7 +66,8 @@ def run_proposal(db: Session, task: AgentTask, trace: dict) -> None:
         research=untrusted(context.research), our_company=ws.name,
         examples=examples or "None saved yet. Use a clear, simple structure.",
     )
-    system = build_system(settings, ws.name)
+    # Other deals' prices stay out of a document the client will read.
+    system = build_system(settings, ws.name, memory(db, lead, context, trace, strip_prices=True))
     draft, model_used = complete_validated(get_model_chain(heavy=True), system, user, ProposalDraft, trace)
     check_lead_still_there(db, task)
 

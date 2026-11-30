@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     local_ai_url: str = "http://localhost:1234/v1"
     local_ai_model: str = ""
     local_ai_api_key: str = ""
+    # Embedding model on the same server, for searching knowledge by meaning. Empty: match words only.
+    local_ai_embed_model: str = "text-embedding-nomic-embed-text-v1.5"
     # Extra fields (JSON) added to chat requests to the local server. The default switches off a reasoning
     # model's thinking, which otherwise takes minutes per reply. Set it empty to keep the thinking.
     local_ai_chat_extra: str = '{"reasoning_effort": "none"}'

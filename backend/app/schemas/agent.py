@@ -1,5 +1,5 @@
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
@@ -183,6 +183,65 @@ class FollowUpDraft(BaseModel):
 
 class FollowUpRequest(BaseModel):
     instruction: str | None = Field(default=None, max_length=300)  # what the founder wants it to say
+
+
+# --- Deal reviews and negotiation help ---
+
+
+class ReviewReason(BaseModel):
+    reason: str = Field(min_length=1)
+    evidence: OptionalText = None  # words quoted from the records, checked in code
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value):
+        return {"reason": value} if isinstance(value, str) else value
+
+
+class DealReviewDraft(BaseModel):
+    summary: str = Field(min_length=1)
+    reasons: Annotated[list[ReviewReason], BeforeValidator(_none_to_list)] = Field(min_length=1)
+    next_time: TextList = []
+    questions: TextList = []
+
+
+def _topic(value: Any) -> str:
+    text = str(value or "").lower()
+    for topic, words in (("price", ("price", "cost", "budget", "expensive")),
+                         ("team size", ("team", "size", "capacity", "small")),
+                         ("timeline", ("time", "deadline", "delivery", "schedule"))):
+        if any(w in text for w in words):
+            return topic
+    return "other"
+
+
+class Objection(BaseModel):
+    topic: Annotated[str, BeforeValidator(_topic)] = "other"
+    objection: str = Field(min_length=1)
+    answer: str = Field(min_length=1)
+    check_timing: bool = False  # set in code: the answer mentions dates or durations
+
+
+class Rival(BaseModel):
+    name: str = Field(min_length=1)
+    their_edge: OptionalText = None
+    our_answer: OptionalText = None
+    mentioned: bool = False  # set in code, as for call prep
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value):
+        return {"name": value} if isinstance(value, str) else value
+
+
+class Negotiation(BaseModel):
+    objections: Annotated[list[Objection], BeforeValidator(_none_to_list)] = Field(min_length=1)
+    competitors: Annotated[list[Rival], BeforeValidator(_none_to_list)] = []
+
+
+class CloseRequest(BaseModel):
+    outcome: Literal["won", "lost"]
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 # --- Company context the agent reads on every run ---

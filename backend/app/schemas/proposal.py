@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.proposal import ApprovalStatus, EmailStatus, ProposalStatus
+from app.models.proposal import ApprovalStatus, EmailStatus, ProposalStatus, ReviewStatus
 from app.schemas.common import UtcDatetime
 
 
@@ -60,7 +60,7 @@ class Decision(BaseModel):
 
 class ApprovalOut(BaseModel):
     id: int
-    item_type: Literal["proposal", "email"]
+    item_type: Literal["proposal", "email", "review"]
     item_id: int
     status: ApprovalStatus
     note: str | None
@@ -120,6 +120,93 @@ class EmailUpdate(BaseModel):
         return value
 
 
+class ReviewSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    outcome: Literal["won", "lost"]
+    title: str
+    status: ReviewStatus
+    created_at: UtcDatetime
+    approved_at: UtcDatetime | None
+
+
+class ReviewOut(ReviewSummary):
+    lead_id: int
+    company_name: str
+    reason: str | None
+    draft_md: str
+    content_md: str
+    questions: list[str]
+    revision: int
+    model_used: str | None
+    blockers: list[str]
+    warnings: list[str]
+    pending_approval_id: int | None
+    last_decision_note: str | None
+    newer_id: int | None
+
+
+class ReviewUpdate(BaseModel):
+    revision: int
+    title: str | None = Field(default=None, max_length=200)
+    content_md: str | None = Field(default=None, max_length=20_000)
+
+    @field_validator("title", "content_md")
+    @classmethod
+    def _not_blank(cls, value):
+        if value is None or not value.strip():
+            raise ValueError("cannot be empty")
+        return value
+
+
+# --- Company brain ---
+
+KnowledgeKind = Literal["win_loss", "objection", "case_study", "offer", "proposal"]
+
+
+class KnowledgeIn(BaseModel):
+    kind: KnowledgeKind
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=10, max_length=50_000)
+    lead_id: int | None = None
+
+    @field_validator("title", "content")
+    @classmethod
+    def _not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("cannot be empty")
+        return value
+
+
+class KnowledgeUpdate(BaseModel):
+    kind: KnowledgeKind | None = None
+    title: str | None = Field(default=None, max_length=200)
+    content: str | None = Field(default=None, max_length=50_000)
+
+    @field_validator("kind", "title", "content")
+    @classmethod
+    def _not_blank(cls, value):
+        if value is None or not value.strip():
+            raise ValueError("cannot be empty")
+        return value
+
+
+class KnowledgeOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    content: str
+    lead_id: int | None
+    company_name: str | None
+    created_at: UtcDatetime
+
+
+class KnowledgeMatch(KnowledgeOut):
+    score: float
+    matched_by: Literal["meaning", "words"]
+
+
 class TemplateIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=20, max_length=50_000)
@@ -136,7 +223,7 @@ class TemplateOut(BaseModel):
 
 class ActivityItem(BaseModel):
     id: int
-    kind: Literal["lead", "research", "call", "proposal", "email"]
+    kind: Literal["lead", "research", "call", "proposal", "email", "review"]
     text: str
     link: str
     at: UtcDatetime

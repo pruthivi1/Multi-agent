@@ -5,12 +5,13 @@ import ActivityCard from '../components/sales/ActivityCard';
 import ConfirmModal from '../components/sales/ConfirmModal';
 import ContactsCard from '../components/sales/ContactsCard';
 import LeadFormModal from '../components/sales/LeadFormModal';
-import LostReasonModal from '../components/sales/LostReasonModal';
+import CloseDealModal from '../components/sales/CloseDealModal';
+import DealReviews from '../components/sales/DealReviews';
 import AgentPanel from '../components/sales/AgentPanel';
 import ProposalsCard from '../components/sales/ProposalsCard';
 import EmailsCard from '../components/sales/EmailsCard';
 import ReminderField from '../components/sales/ReminderField';
-import { STAGES, contactAge, errorText, externalUrl, formatDateTime, formatINR, stageLabel } from '../components/sales/salesUtils';
+import { STAGES, contactAge, errorText, externalUrl, formatDateTime, formatINR, isClosed, stageLabel } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
 import { useSales } from '../context/salesContext';
 import { salesService } from '../services/salesService';
@@ -19,7 +20,7 @@ import '../components/sales/sales.css';
 function LeadView({ id }) {
   const [lead, setLead] = useState(null);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState(null); // 'edit' | 'lost' | 'delete'
+  const [dialog, setDialog] = useState(null); // 'edit' | 'won' | 'lost' | 'delete'
   const { refreshSummary } = useSales();
   const { addToast } = useApp();
   const navigate = useNavigate();
@@ -45,21 +46,27 @@ function LeadView({ id }) {
   // A run's result changes the lead, so show it as running until the reload arrives.
   const runStarted = useCallback((field, task) => setLead((l) => ({ ...l, [field]: task })), []);
 
-  const move = (stage, lostReason) => {
-    if (stage === 'lost' && !lostReason) {
-      setDialog('lost');
+  const show = (updated, message, tone = 'success') => {
+    setLead(updated);
+    refreshSummary();
+    addToast(message, tone);
+  };
+  const failed = (e) => addToast(errorText(e), 'warning');
+
+  const move = (stage) => {
+    if (isClosed(stage) && !isClosed(lead.stage)) {
+      setDialog(stage); // closing asks why, and starts a review
       return;
     }
-    const patch = lostReason ? { stage, lost_reason: lostReason } : { stage };
-    salesService.updateLead(lead.id, patch).then(
-      (updated) => {
-        setLead(updated);
-        refreshSummary();
-        addToast(`Moved to ${stageLabel(stage)}`, 'success');
-      },
-      (e) => addToast(errorText(e), 'warning'),
-    );
+    salesService.updateLead(lead.id, { stage }).then((updated) => show(updated, `Moved to ${stageLabel(stage)}`), failed);
   };
+
+  const closeDeal = (outcome, reason) =>
+    salesService.closeLead(lead.id, { outcome, reason }).then(
+      ({ lead: updated, review_note: note }) =>
+        show(updated, note ?? `Marked ${outcome}. A deal review is being written.`, note ? 'warning' : 'success'),
+      failed,
+    );
 
   const back = (
     <Link to="/sales" className="back-link">
@@ -146,6 +153,9 @@ function LeadView({ id }) {
         </div>
 
         <div className="lead-detail-column">
+          {(isClosed(lead.stage) || lead.reviews.length > 0) && (
+            <DealReviews lead={lead} onStarted={runStarted} onFinished={reload} />
+          )}
           {lead.proposals.length > 0 && <ProposalsCard proposals={lead.proposals} />}
           {lead.emails.length > 0 && <EmailsCard emails={lead.emails} />}
           <AgentPanel lead={lead} onStarted={runStarted} onFinished={reload} />
@@ -165,20 +175,21 @@ function LeadView({ id }) {
           }}
         />
       )}
-      {dialog === 'lost' && (
-        <LostReasonModal
+      {(dialog === 'won' || dialog === 'lost') && (
+        <CloseDealModal
           companyName={lead.company_name}
+          outcome={dialog}
           onClose={() => setDialog(null)}
           onConfirm={(reason) => {
             setDialog(null);
-            move('lost', reason);
+            closeDeal(dialog, reason);
           }}
         />
       )}
       {dialog === 'delete' && (
         <ConfirmModal
           title="Delete lead"
-          message={`Delete ${lead.company_name} with its contacts, activity, research and drafts? This can't be undone.`}
+          message={`Delete ${lead.company_name} with its contacts, activity, research, drafts and reviews? Entries already in the company brain stay. This can't be undone.`}
           confirmLabel="Delete lead"
           onClose={() => setDialog(null)}
           onConfirm={() =>

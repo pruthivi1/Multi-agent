@@ -56,6 +56,9 @@ class Lead(Base):
     emails: Mapped[list["EmailDraft"]] = relationship(  # noqa: F821 - defined in models/proposal.py
         back_populates="lead", cascade="all, delete-orphan", order_by="EmailDraft.id.desc()"
     )
+    reviews: Mapped[list["DealReview"]] = relationship(  # noqa: F821 - defined in models/proposal.py
+        back_populates="lead", cascade="all, delete-orphan", order_by="DealReview.id.desc()"
+    )
 
 
 class LeadContact(Base):

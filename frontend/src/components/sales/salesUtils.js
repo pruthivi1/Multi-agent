@@ -51,6 +51,22 @@ export const fromDateInput = (value) => (value ? new Date(`${value}T09:00`).toIS
 export const formatDate = (iso) =>
   new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
+export const REVIEW_STATUS = {
+  draft: 'Draft',
+  approved: 'In the company brain',
+};
+
+// Must match KnowledgeKind in backend/app/schemas/proposal.py.
+export const KNOWLEDGE_KINDS = {
+  win_loss: 'Win/loss',
+  objection: 'Objection',
+  case_study: 'Case study',
+  offer: 'Offer',
+  proposal: 'Past proposal',
+};
+
+export const isClosed = (stage) => stage === 'won' || stage === 'lost';
+
 export const PROPOSAL_STATUS = {
   draft: 'Draft',
   approved: 'Approved, ready to send',

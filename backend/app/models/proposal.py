@@ -79,6 +79,35 @@ class EmailDraft(Base):
     lead: Mapped["Lead"] = relationship(back_populates="emails")  # noqa: F821
 
 
+class ReviewStatus(str, enum.Enum):
+    draft = "draft"
+    approved = "approved"  # saved to the company brain
+
+
+class DealReview(Base):
+    """What the agent made of a won or lost deal. Joins the knowledge base once the founder approves."""
+
+    __tablename__ = "deal_reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), index=True)
+    outcome: Mapped[str] = mapped_column(String(10))  # "won" or "lost"
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)  # the founder's, if given
+    title: Mapped[str] = mapped_column(String(200))
+    draft_md: Mapped[str] = mapped_column(Text)
+    content_md: Mapped[str] = mapped_column(Text)
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[ReviewStatus] = mapped_column(Enum(ReviewStatus), default=ReviewStatus.draft)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    model_used: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    knowledge_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the entry made on approval
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    lead: Mapped["Lead"] = relationship(back_populates="reviews")  # noqa: F821
+
+
 class ApprovalStatus(str, enum.Enum):
     pending = "pending"
     approved = "approved"
@@ -94,7 +123,7 @@ class Approval(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), index=True)
     source_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    item_type: Mapped[str] = mapped_column(String(50))  # "proposal" or "email"
+    item_type: Mapped[str] = mapped_column(String(50))  # "proposal", "email" or "review"
     item_id: Mapped[int] = mapped_column(Integer, index=True)
     status: Mapped[ApprovalStatus] = mapped_column(Enum(ApprovalStatus), default=ApprovalStatus.pending)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -103,14 +132,17 @@ class Approval(Base):
 
 
 class Knowledge(Base):
-    """The company brain. Week 4 stores past proposals; search and other kinds come in week 6."""
+    """The company brain: what the agents can look up about earlier deals."""
 
     __tablename__ = "knowledge"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(30))  # "proposal"; later win_loss, objection, case_study, offer
+    kind: Mapped[str] = mapped_column(String(30))  # win_loss, objection, case_study, offer or proposal
     title: Mapped[str] = mapped_column(String(200))
     content: Mapped[str] = mapped_column(Text)
     lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    # For searching by meaning. NULL until worked out (see services/knowledge_service.py).
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -16,7 +16,7 @@ from app.agent.runs import AGENT, execute_task
 from app.agent.tools import Toolbox
 from app.core import database
 from app.models import AgentTask, AgentTaskStatus
-from app.services import lead_service
+from app.services import knowledge_service, lead_service
 from app.services.model_provider import AllProvidersFailed, get_model_chain
 from app.services.privacy import redact
 from app.services.proposal_checks import rupees
@@ -53,7 +53,18 @@ def pipeline_snapshot(db: Session) -> str:
     return "\n".join(rows) or "No open leads."
 
 
-def system_prompt(db: Session) -> str:
+def relevant_notes(db: Session, message: str) -> str:
+    """The closest entries in the company brain to what the founder just asked."""
+    found = knowledge_service.search(db, message, limit=3)
+    if not found:
+        return ""
+    notes = "\n".join(
+        f"- {row.title}: {' '.join(knowledge_service.without_contacts(db, row.content).split())[:500]}"
+        for row, _, _ in found)
+    return f"\n\nFrom the company brain, possibly relevant:\n{notes}"
+
+
+def system_prompt(db: Session, message: str = "") -> str:
     ws = get_workspace(db)
     settings = ws.settings or {}
     prices = settings.get("price_ranges_inr") or {}
@@ -63,7 +74,7 @@ def system_prompt(db: Session) -> str:
         services=", ".join(settings.get("services") or []) or "not set",
         price_min=low if low is not None else "?", price_max=high if high is not None else "?",
         icp=settings.get("ideal_client_profile") or "not set", pipeline=pipeline_snapshot(db),
-    )
+    ) + relevant_notes(db, message)
 
 
 def _start_runs(queued: list) -> None:
@@ -84,10 +95,10 @@ def chat_events(message: str, history: list[dict]) -> Iterator[dict]:
     db.commit()
     task_id = task.id
     trace: dict = {"tools": [], "model_calls": []}
-    toolbox = Toolbox(db)
+    toolbox = Toolbox(db, [m["content"] for m in history if m["role"] == "user"] + [message])
     outcome, model_used = (AgentTaskStatus.failed, "Stopped before the reply was finished"), None
     try:
-        messages = [{"role": "system", "content": system_prompt(db)}, *history[-MAX_HISTORY:],
+        messages = [{"role": "system", "content": system_prompt(db, message)}, *history[-MAX_HISTORY:],
                     {"role": "user", "content": message}]
         chain = get_model_chain(heavy=False)
         said = False

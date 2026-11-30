@@ -1,4 +1,4 @@
-"""Proposals, follow-up emails, the approval queue and saved past proposals."""
+"""Proposals, follow-up emails, deal reviews, the approval queue and saved past proposals."""
 
 import re
 
@@ -15,15 +15,18 @@ from app.schemas.proposal import (
     EmailUpdate,
     ProposalOut,
     ProposalUpdate,
+    ReviewOut,
+    ReviewUpdate,
     TemplateIn,
     TemplateOut,
 )
-from app.services import approval_service, email_service, proposal_service
+from app.services import approval_service, email_service, knowledge_service, proposal_service, review_service
 from app.services.pdf import render_proposal
-from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit, get_workspace
+from app.services.workspace_service import DEFAULT_WORKSPACE_ID, get_workspace
 
 proposals = APIRouter(prefix="/sales/proposals", tags=["proposals"])
 emails = APIRouter(prefix="/sales/emails", tags=["follow-up emails"])
+reviews = APIRouter(prefix="/sales/reviews", tags=["deal reviews"])
 approvals = APIRouter(prefix="/approvals", tags=["approvals"])
 templates = APIRouter(prefix="/knowledge/proposals", tags=["past proposals"])
 
@@ -113,6 +116,28 @@ def email_sent(email_id: int, db: Session = Depends(get_db)):
     return email_service.to_out(db, _apply(lambda: email_service.mark_sent(db, email)))
 
 
+# ---------- Deal reviews ----------
+
+
+def _review_or_404(review_id: int, db: Session):
+    review = review_service.get(db, review_id)
+    if review is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    return review
+
+
+@reviews.get("/{review_id}", response_model=ReviewOut)
+def get_review(review_id: int, db: Session = Depends(get_db)):
+    return review_service.to_out(db, _review_or_404(review_id, db))
+
+
+@reviews.patch("/{review_id}", response_model=ReviewOut)
+def edit_review(review_id: int, data: ReviewUpdate, db: Session = Depends(get_db)):
+    """Editing an approved review takes it out of the company brain until it is approved again."""
+    review = _review_or_404(review_id, db)
+    return review_service.to_out(db, _apply(lambda: review_service.update(db, review, data)))
+
+
 # ---------- Approvals ----------
 
 
@@ -160,10 +185,7 @@ def list_templates(db: Session = Depends(get_db)):
 @templates.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
 def add_template(data: TemplateIn, db: Session = Depends(get_db)):
     """The two newest are shown to the agent, with prices, emails and phone numbers removed."""
-    row = Knowledge(workspace_id=DEFAULT_WORKSPACE_ID, kind="proposal", **data.model_dump())
-    db.add(row)
-    db.flush()
-    audit(db, actor="founder", action="knowledge.added", entity_type="knowledge", entity_id=row.id)
+    row = knowledge_service.add(db, kind="proposal", **data.model_dump())
     db.commit()
     db.refresh(row)
     return row
@@ -174,7 +196,6 @@ def delete_template(template_id: int, db: Session = Depends(get_db)):
     row = db.get(Knowledge, template_id)
     if row is None or row.workspace_id != DEFAULT_WORKSPACE_ID or row.kind != "proposal":
         raise HTTPException(status_code=404, detail="Past proposal not found")
-    audit(db, actor="founder", action="knowledge.deleted", entity_type="knowledge", entity_id=row.id)
-    db.delete(row)
+    knowledge_service.remove(db, row)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

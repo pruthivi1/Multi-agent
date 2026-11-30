@@ -25,9 +25,9 @@ from app.agent.runs import DailyLimitReached, active_task, queue_task
 from app.core.config import get_settings
 from app.models import Lead, LeadStage
 from app.schemas.lead import InteractionIn, LeadUpdate
-from app.services import lead_service, search_cache, web_research
+from app.services import knowledge_service, lead_service, search_cache, web_research
 from app.services.privacy import redact
-from app.services.proposal_checks import rupees
+from app.services.proposal_checks import rupees, words_of
 from app.services.workspace_service import get_workspace
 
 MAX_RESULT_CHARS = 5000
@@ -57,6 +57,21 @@ class OneLead(BaseModel):
 
 class SearchWeb(BaseModel):
     query: str = Field(min_length=3, max_length=200)
+
+
+Lesson = Literal["win_loss", "objection", "case_study", "offer"]
+
+
+class SearchKnowledge(BaseModel):
+    query: str = Field(min_length=3, max_length=300, description="what you want to know")
+    kind: Lesson | None = None
+
+
+class SaveKnowledge(BaseModel):
+    kind: Lesson
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=10, max_length=4000,
+                         description="copied exactly from the founder's message, with nothing added")
 
 
 class UpdateLead(OneLead):
@@ -100,8 +115,9 @@ class Tool:
 
 
 class Toolbox:
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, founder_said: list[str] | None = None):
         self.db = db
+        self.founder_said = founder_said or []  # their messages in this conversation
         self.read_web = False
         self.queued: list[tuple[int, Callable]] = []  # agent runs to start once the reply is done
         self.tools = {
@@ -111,6 +127,10 @@ class Toolbox:
                              self.get_lead),
             "get_research": Tool("The saved research brief for a lead.", OneLead, self.get_research),
             "read_website": Tool("Read the lead's own website now.", OneLead, self.read_website),
+            "search_knowledge": Tool("Look up past win/loss notes, objections and answers, case studies and offers.",
+                                     SearchKnowledge, self.search_knowledge),
+            "save_knowledge": Tool("Save a lesson to the company brain when the founder asks you to.", SaveKnowledge,
+                                   self.save_knowledge, changes=True),
             "update_lead": Tool("Move an open lead to another stage or set its deal value.", UpdateLead,
                                 self.update_lead, changes=True),
             "log_interaction": Tool("Record a call, email, meeting or note that already happened.",
@@ -232,7 +252,27 @@ class Toolbox:
         text = "\n\n".join(f"[{h['url']}]\n{h['title']}\n{h['content']}" for h in hits) or f"No results ({outcome})."
         return Result(untrusted(redact(text)), f"Searched the web: {args.query}")
 
+    def search_knowledge(self, args: SearchKnowledge) -> Result:
+        kinds = (args.kind,) if args.kind else knowledge_service.LESSONS
+        found = knowledge_service.search(self.db, args.query, kinds)
+        rows = [{"kind": row.kind, "title": row.title,
+                 "note": knowledge_service.without_contacts(self.db, row.content)[:900]} for row, _, _ in found]
+        how = f" by {found[0][2]}" if found else ""
+        return Result(json.dumps({"found": len(rows), "entries": rows}, ensure_ascii=False),
+                      f"Searched the company brain{how}: {len(rows)} found")
+
     # --- Changing ---
+
+    def save_knowledge(self, args: SaveKnowledge) -> Result:
+        # Saved notes shape later drafts, so a model's embellishment must not get in.
+        quoted = words_of(args.content)
+        if not any(quoted in words_of(said) for said in self.founder_said):
+            raise ToolError("Only the founder's own words can be saved: copy them exactly from their message, "
+                            "adding nothing. For a longer or reworded note they can use the Knowledge Base page.")
+        knowledge_service.add(self.db, kind=args.kind, title=args.title, content=args.content, actor=ACTOR)
+        self.db.commit()
+        done = f'Saved "{args.title}" to the company brain'
+        return Result(f"Done. {done}.", done)
 
     def update_lead(self, args: UpdateLead) -> Result:
         lead = self._lead(args.lead_id)

@@ -40,6 +40,12 @@ def _describe(action: str, name: str, details: dict) -> tuple[str, str] | None:
         return "email", f"Email to {name} approved, ready to send"
     if action == "email.sent":
         return "email", f"Email sent to {name}"
+    if action == "lead.closed":
+        return "lead", f"{name} marked {details.get('outcome', 'closed')}"
+    if action == "review.drafted":
+        return "review", f"Deal review ready for {name} – needs review"
+    if action == "review.approved":
+        return "review", f"Review of {name} saved to the company brain"
     return None
 
 
@@ -69,6 +75,8 @@ def recent(db: Session, limit: int = 6) -> list[ActivityItem]:
             link = f"/sales/proposals/{details['proposal_id']}"
         elif described[0] == "email" and any(e.id == details.get("email_id") for e in lead.emails):
             link = f"/sales/emails/{details['email_id']}"
+        elif described[0] == "review" and any(r.id == details.get("review_id") for r in lead.reviews):
+            link = f"/sales/reviews/{details['review_id']}"
         items.append(ActivityItem(id=row.id, kind=described[0], text=described[1], link=link, at=row.created_at))
         if len(items) == limit:
             break

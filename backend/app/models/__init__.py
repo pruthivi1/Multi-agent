@@ -4,14 +4,18 @@ from app.models.agent import AgentTask, AgentTaskStatus, SearchCache
 from app.models.proposal import (
     Approval,
     ApprovalStatus,
+    DealReview,
     EmailDraft,
     EmailStatus,
     Knowledge,
     Proposal,
     ProposalStatus,
+    ReviewStatus,
 )
 
 __all__ = [
+    "DealReview",
+    "ReviewStatus",
     "EmailDraft",
     "EmailStatus",
     "AuditLog",

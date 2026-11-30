@@ -5,7 +5,7 @@ Built from notes and logged calls, which are confidential, so it uses the local 
 
 from sqlalchemy.orm import Session
 
-from app.agent.context import lead_context, load_lead
+from app.agent.context import lead_context, load_lead, memory
 from app.agent.prompts import FOLLOW_UP_TASK, build_system
 from app.agent.runs import AGENT, check_lead_still_there, complete_validated, finish
 from app.models import AgentTask, EmailDraft
@@ -41,7 +41,7 @@ def run_follow_up(db: Session, task: AgentTask, trace: dict) -> None:
         proposal=proposal, purpose=redact(purpose, names, keep=lead.company_name),
         notes=context.notes or "none", activity=context.activity or "none", our_company=ws.name,
     )
-    system = build_system(ws.settings or {}, ws.name)
+    system = build_system(ws.settings or {}, ws.name, memory(db, lead, context, trace, strip_prices=True))
     draft, model_used = complete_validated(get_model_chain(heavy=False), system, user, FollowUpDraft, trace)
     check_lead_still_there(db, task)
 

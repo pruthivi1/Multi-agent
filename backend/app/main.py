@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 from app.agent.runs import fail_interrupted_tasks
-from app.api import chat, health, proposals, sales, workspace
+from app.api import chat, health, knowledge, proposals, sales, workspace
 from app.core.config import get_settings
 from app.core.database import SessionLocal, init_db
 from app.services import follow_up_check
@@ -31,7 +31,7 @@ app = FastAPI(
     title="FounderOS API",
     version="0.1.0",
     description="Backend for FounderOS: leads, pipeline, and the CRO agent (research, call prep, proposals, "
-                "follow-ups and chat).",
+                "follow-ups, chat, deal reviews and the company brain).",
     lifespan=lifespan,
 )
 
@@ -55,5 +55,7 @@ app.include_router(sales.router, prefix=API_PREFIX)
 app.include_router(chat.router, prefix=API_PREFIX)
 app.include_router(proposals.proposals, prefix=API_PREFIX)
 app.include_router(proposals.emails, prefix=API_PREFIX)
+app.include_router(proposals.reviews, prefix=API_PREFIX)
 app.include_router(proposals.approvals, prefix=API_PREFIX)
-app.include_router(proposals.templates, prefix=API_PREFIX)
+app.include_router(proposals.templates, prefix=API_PREFIX)  # /knowledge/proposals, before /knowledge/{id}
+app.include_router(knowledge.router, prefix=API_PREFIX)

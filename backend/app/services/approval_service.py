@@ -26,6 +26,8 @@ class ItemType:
     review: Callable  # (db, item) -> (blockers, warnings)
     describe: Callable  # item -> fields for the approval queue
     version_of: Callable  # item -> text used in the activity log
+    on_approve: Callable | None = None  # (db, item): what approval does beyond marking it
+    on_revoke: Callable | None = None  # (db, item): undo that when the approved text is edited
 
 
 ITEM_TYPES: dict[str, ItemType] = {}
@@ -82,6 +84,8 @@ def edit(db: Session, item_type: str, item, revision: int, changes: dict) -> Non
     revoked = item.status.value == "approved"
     if revoked:
         item.status, item.approved_at = type(item.status).draft, None
+        if undo := ITEM_TYPES[item_type].on_revoke:
+            undo(db, item)
     submit(db, item_type, item.id)
     audit(db, actor="founder", action=f"{item_type}.edited", entity_type="lead", entity_id=item.lead_id,
           details={f"{item_type}_id": item.id, "fields": sorted(changes), "approval_revoked": revoked})
@@ -107,6 +111,8 @@ def decide(db: Session, approval: Approval, approve: bool, revision: int, note: 
     approval.note, approval.decided_at = (note or "").strip() or None, now
     if approve:
         item.status, item.approved_at = type(item.status).approved, now
+        if kind.on_approve:
+            kind.on_approve(db, item)
     audit(db, actor="founder", action=f"{approval.item_type}.{approval.status.value}", entity_type="lead",
           entity_id=item.lead_id,
           details={f"{approval.item_type}_id": item.id, "version": kind.version_of(item)})

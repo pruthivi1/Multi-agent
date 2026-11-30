@@ -12,6 +12,7 @@ const SUGGESTIONS = [
   'Which leads should I focus on today?',
   'What is waiting for my approval?',
   'Which proposals or follow-ups are overdue?',
+  'What have we learned from deals we lost?',
 ];
 const DRAFTING = ['draft_follow_up', 'draft_proposal'];
 

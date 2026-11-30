@@ -2,7 +2,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy.orm import Session
 
 from app.agent.call_prep import run_call_prep
+from app.agent.deal_review import run_deal_review
 from app.agent.follow_up import run_follow_up
+from app.agent.objections import run_objections
 from app.agent.proposal import run_proposal
 from app.agent.research import run_research
 from app.agent.runs import DailyLimitReached, Handler, active_task, execute_task, queue_task
@@ -10,9 +12,11 @@ from app.agent.scoring import run_score
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models import AgentTask, Lead, LeadStage
-from app.schemas.agent import AgentTaskOut, FollowUpRequest
+from app.models.sales import OPEN_STAGES
+from app.schemas.agent import AgentTaskOut, CloseRequest, FollowUpRequest
 from app.schemas.lead import (
     ContactIn,
+    CloseOut,
     ContactOut,
     InteractionIn,
     InteractionOut,
@@ -24,7 +28,7 @@ from app.schemas.lead import (
     ResearchOut,
 )
 from app.schemas.proposal import ActivityItem
-from app.services import activity_service, follow_up_check, lead_service
+from app.services import activity_service, approval_service, follow_up_check, lead_service
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, get_workspace
 
 router = APIRouter(prefix="/sales", tags=["sales (CRO agent)"])
@@ -153,6 +157,37 @@ def check_follow_ups(background: BackgroundTasks, db: Session = Depends(get_db))
     task_ids = result.pop("task_ids")
     background.add_task(follow_up_check.run_tasks, task_ids)
     return result
+
+
+@router.post("/leads/{lead_id}/close", response_model=CloseOut)
+def close_lead(lead_id: int, data: CloseRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Mark a deal won or lost and start writing its review."""
+    lead = _lead_or_404(lead_id, db)
+    try:
+        lead_service.close(db, lead, LeadStage(data.outcome), data.reason)
+    except approval_service.Conflict as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    note = None
+    try:
+        task = queue_task(db, lead, "deal_review", get_settings().daily_agent_run_limit, {"reason": data.reason})
+        background.add_task(execute_task, task.id, run_deal_review)
+    except DailyLimitReached as e:  # the deal is closed either way
+        note = f"No review was started. {e}"
+    return CloseOut(lead=lead_service.to_detail(db, lead), review_note=note)
+
+
+@router.post("/leads/{lead_id}/review", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def review_deal(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Draft the review of a closed deal again, for example after adding notes."""
+    if _lead_or_404(lead_id, db).stage in OPEN_STAGES:
+        raise HTTPException(status_code=409, detail="A review is written once the deal is won or lost.")
+    return _start_run(lead_id, "deal_review", run_deal_review, background, db)
+
+
+@router.post("/leads/{lead_id}/objections", response_model=AgentTaskOut, status_code=status.HTTP_202_ACCEPTED)
+def objections(lead_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Likely objections with answers, and a comparison with competitors."""
+    return _start_run(lead_id, "objections", run_objections, background, db)
 
 
 @router.get("/activity", response_model=list[ActivityItem])

@@ -12,6 +12,7 @@ os.environ["GEMINI_API_KEY"] = ""
 os.environ["LOCAL_AI_MODEL"] = ""
 os.environ["OLLAMA_MODEL"] = ""
 os.environ["FOLLOW_UP_CHECK_MINUTES"] = "0"  # no background timer during tests
+os.environ["LOCAL_AI_EMBED_MODEL"] = ""  # knowledge is matched by words unless a test says otherwise
 
 from fastapi.testclient import TestClient  # noqa: E402
 

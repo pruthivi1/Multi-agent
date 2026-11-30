@@ -701,6 +701,37 @@ a.sales-btn {
   resize: none;
 }
 
+.knowledge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.knowledge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.knowledge-card h2 {
+  font-size: 15px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.knowledge-card summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.knowledge-card details[open] summary {
+  margin-bottom: 8px;
+}
+.knowledge-card a {
+  color: var(--primary);
+}
+.knowledge-card .approval-footer {
+  margin-top: 4px;
+}
+
 .timeline {
   list-style: none;
   margin-top: 14px;

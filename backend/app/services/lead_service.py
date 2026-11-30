@@ -10,6 +10,7 @@ from app.models import (
     AgentTaskStatus,
     Approval,
     ApprovalStatus,
+    DealReview,
     EmailDraft,
     Interaction,
     Knowledge,
@@ -17,6 +18,8 @@ from app.models import (
     LeadContact,
     LeadStage,
     Proposal,
+    ProposalStatus,
+    ReviewStatus,
 )
 from app.models.sales import OPEN_STAGES
 from app.schemas.agent import AgentTaskOut
@@ -30,12 +33,14 @@ from app.schemas.lead import (
     LeadDetail,
     LeadOut,
     LeadUpdate,
+    NegotiationOut,
     PipelineSummary,
     ProposalMetrics,
     ResearchOut,
     StageSummary,
 )
-from app.schemas.proposal import EmailSummary, ProposalSummary
+from app.schemas.proposal import EmailSummary, ProposalSummary, ReviewSummary
+from app.services import approval_service
 from app.services.workspace_service import DEFAULT_WORKSPACE_ID, audit
 
 STALE_AFTER_DAYS = 3
@@ -46,6 +51,8 @@ TASK_FIELDS = {
     "latest_call_prep_task": "call_prep",
     "latest_proposal_task": "proposal_draft",
     "latest_follow_up_task": "follow_up",
+    "latest_objections_task": "objections",
+    "latest_review_task": "deal_review",
 }
 
 
@@ -102,6 +109,13 @@ def _call_prep(db: Session, lead: Lead) -> CallPrepOut | None:
     return CallPrepOut(**task.output, model_used=task.model_used, created_at=task.finished_at)
 
 
+def _negotiation(db: Session, lead: Lead) -> NegotiationOut | None:
+    task = _latest_task(db, lead, "objections", AgentTaskStatus.succeeded)
+    if not task or not task.output:
+        return None
+    return NegotiationOut(**task.output, model_used=task.model_used, created_at=task.finished_at)
+
+
 def to_detail(db: Session, lead: Lead) -> LeadDetail:
     base = to_out(lead).model_dump()
     runs = {}
@@ -111,6 +125,7 @@ def to_detail(db: Session, lead: Lead) -> LeadDetail:
     # Queried afresh: a draft made in the background isn't in an already loaded relationship.
     drafts = db.scalars(select(Proposal).where(Proposal.lead_id == lead.id).order_by(Proposal.version.desc()))
     emails = db.scalars(select(EmailDraft).where(EmailDraft.lead_id == lead.id).order_by(EmailDraft.id.desc()))
+    reviews = db.scalars(select(DealReview).where(DealReview.lead_id == lead.id).order_by(DealReview.id.desc()))
     return LeadDetail(
         **base,
         contacts=lead.contacts,
@@ -120,6 +135,8 @@ def to_detail(db: Session, lead: Lead) -> LeadDetail:
         latest_call_prep=_call_prep(db, lead),
         proposals=[ProposalSummary.model_validate(p) for p in drafts],
         emails=[EmailSummary.model_validate(e) for e in emails],
+        reviews=[ReviewSummary.model_validate(r) for r in reviews],
+        latest_negotiation=_negotiation(db, lead),
         **runs,
     )
 
@@ -159,10 +176,53 @@ def update_lead(db: Session, lead: Lead, data: LeadUpdate, actor: str = "founder
         setattr(lead, field, value)
     if old_stage == LeadStage.lost and lead.stage != LeadStage.lost:
         lead.lost_reason = None  # a reopened deal is no longer lost
+    if old_stage != lead.stage:
+        if lead.stage not in OPEN_STAGES:
+            _closing_effects(db, lead)
+        elif old_stage not in OPEN_STAGES:
+            _reopening_effects(db, lead)
     details = {"fields": sorted(changes)}
     if "stage" in changes and changes["stage"] != old_stage:
         details["stage"] = {"from": old_stage.value, "to": lead.stage.value}
     audit(db, actor=actor, action="lead.updated", entity_type="lead", entity_id=lead.id, details=details)
+    db.commit()
+    db.refresh(lead)
+    return lead
+
+
+def _closing_effects(db: Session, lead: Lead) -> None:
+    """The last sent proposal gets the client's answer, and nothing is left waiting on a closed deal."""
+    answer = ProposalStatus.accepted if lead.stage == LeadStage.won else ProposalStatus.rejected
+    answered = list(db.scalars(select(Proposal).where(
+        Proposal.lead_id == lead.id,
+        Proposal.status.in_([ProposalStatus.sent, ProposalStatus.accepted, ProposalStatus.rejected]))
+        .order_by(Proposal.version.desc())))
+    if answered:
+        answered[0].status = answer
+    lead.next_follow_up_at = None
+    for item_type, model in (("proposal", Proposal), ("email", EmailDraft)):
+        ids = list(db.scalars(select(model.id).where(model.lead_id == lead.id)))
+        approval_service.withdraw(db, item_type, ids, "The deal was closed")
+
+
+def _reopening_effects(db: Session, lead: Lead) -> None:
+    for proposal in db.scalars(select(Proposal).where(
+            Proposal.lead_id == lead.id,
+            Proposal.status.in_([ProposalStatus.accepted, ProposalStatus.rejected]))):
+        proposal.status = ProposalStatus.sent
+    ids = list(db.scalars(select(DealReview.id).where(DealReview.lead_id == lead.id)))
+    approval_service.withdraw(db, "review", ids, "The deal was reopened")
+
+
+def close(db: Session, lead: Lead, outcome: LeadStage, reason: str | None) -> Lead:
+    if lead.stage not in OPEN_STAGES:
+        raise approval_service.Conflict(f"This deal is already {lead.stage.value}. Reopen it first.")
+    reason = (reason or "").strip() or None
+    lead.stage = outcome
+    lead.lost_reason = reason if outcome == LeadStage.lost else None
+    _closing_effects(db, lead)
+    audit(db, actor="founder", action="lead.closed", entity_type="lead", entity_id=lead.id,
+          details={"outcome": outcome.value, "reason": reason})
     db.commit()
     db.refresh(lead)
     return lead
@@ -176,7 +236,7 @@ def delete_lead(db: Session, lead: Lead) -> None:
     db.execute(update(AgentTask).where(AgentTask.lead_id == lead.id).values(lead_id=None))
     db.execute(update(Knowledge).where(Knowledge.lead_id == lead.id).values(lead_id=None))
     # Draft ids get reused too, so their approvals have to go with them.
-    for item_type, model in (("proposal", Proposal), ("email", EmailDraft)):
+    for item_type, model in (("proposal", Proposal), ("email", EmailDraft), ("review", DealReview)):
         ids = list(db.scalars(select(model.id).where(model.lead_id == lead.id)))
         db.execute(sql_delete(Approval).where(Approval.item_type == item_type, Approval.item_id.in_(ids)))
     db.delete(lead)
@@ -250,7 +310,11 @@ def pipeline_summary(db: Session) -> PipelineSummary:
     lost = sum(1 for l in leads if l.stage == LeadStage.lost)
     pending = db.scalar(select(func.count()).select_from(Approval).where(
         Approval.workspace_id == DEFAULT_WORKSPACE_ID, Approval.status == ApprovalStatus.pending))
+    lost_ids = [l.id for l in leads if l.stage == LeadStage.lost]
+    reviewed = db.scalar(select(func.count(func.distinct(DealReview.lead_id))).where(
+        DealReview.lead_id.in_(lost_ids), DealReview.status == ReviewStatus.approved))
     return PipelineSummary(
+        lost_reviewed=reviewed or 0,
         pending_approvals=pending or 0,
         due_reminders=sum(1 for l in open_leads if _reminder_due(l)),
         proposal_metrics=_proposal_metrics(db),

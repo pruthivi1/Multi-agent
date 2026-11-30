@@ -1,6 +1,8 @@
 // src/components/dashboard/RecentActivity.jsx
 import { useEffect, useState } from 'react';
-import { Sparkles, ArrowRight, Megaphone, Users, Briefcase, Code2, FileText, Mail, PhoneCall, Search, Target } from 'lucide-react';
+import {
+  Sparkles, ArrowRight, Megaphone, Users, Briefcase, Code2, ClipboardList, FileText, Mail, PhoneCall, Search, Target,
+} from 'lucide-react';
 import { mockRecentActivities } from '../../data/mockDashboard';
 import { useNavigate } from 'react-router-dom';
 import { timeAgo } from '../sales/salesUtils';
@@ -16,6 +18,7 @@ const iconMap = {
 const SALES_LOOK = {
   proposal: { icon: FileText, color: 'purple' },
   email: { icon: Mail, color: 'blue' },
+  review: { icon: ClipboardList, color: 'orange' },
   research: { icon: Search, color: 'blue' },
   call: { icon: PhoneCall, color: 'green' },
   lead: { icon: Target, color: 'orange' },

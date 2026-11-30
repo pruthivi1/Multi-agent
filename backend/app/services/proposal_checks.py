@@ -38,6 +38,12 @@ RIVALS = re.compile(r"\b(?:competitors?|competing|agenc(?:y|ies)|freelancers?|ot
                     re.IGNORECASE)
 
 
+def words_of(text: str) -> str:
+    """The words alone, lower case, padded with spaces: for asking whether one text really quotes
+    another, ignoring punctuation, case and line breaks."""
+    return f" {' '.join(re.findall(r'\w+', text.casefold()))} "
+
+
 def rupees(amount: int) -> str:
     """Indian digit grouping: 1234567 -> ₹12,34,567."""
     digits = str(amount)
@@ -92,11 +98,29 @@ def text_findings(db: Session, lead: Lead, text: str, money_note: str = "") -> t
     return blockers, warnings
 
 
+# First words too ordinary to identify a company on their own.
+_COMMON_FIRST_WORDS = frozenset(
+    "about alpha apex bharat blue bright care city clear cloud creative digital eastern first future global "
+    "green home india indian info metro modern national north prime royal smart south star super swift "
+    "system tech urban western world".split())
+
+
+def name_forms(company: str) -> list[str]:
+    """How a company gets written: in full, and by a distinctive first word ("Nimbus Logistics" is
+    often just "Nimbus"). Longest first."""
+    short = company.removeprefix("Sample: ").strip()
+    forms = [company, short]
+    first = short.split()[0] if short.split() else ""
+    if len(first) >= 5 and first.lower() not in _COMMON_FIRST_WORDS:
+        forms.append(first)
+    return list(dict.fromkeys(f for f in forms if len(f) >= 4))
+
+
+def names_company(text: str, company: str) -> bool:
+    return any(re.search(rf"(?<!\w){re.escape(f)}(?!\w)", text, re.IGNORECASE) for f in name_forms(company))
+
+
 def other_clients_named(text: str, other_company_names: list[str]) -> list[str]:
     """Company names of other leads that appear in the text, e.g. copied from a past proposal."""
-    found = []
-    for name in other_company_names:
-        short = name.removeprefix("Sample: ").strip()
-        if len(short) >= 4 and re.search(rf"(?<!\w){re.escape(short)}(?!\w)", text, re.IGNORECASE):
-            found.append(short)
-    return sorted(set(found))
+    return sorted({name.removeprefix("Sample: ").strip() for name in other_company_names
+                   if names_company(text, name)})

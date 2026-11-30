@@ -1,12 +1,13 @@
 # FounderOS Backend
 
-FastAPI backend for FounderOS. This version covers weeks 1–5 of the CRO agent plan:
+FastAPI backend for FounderOS. This version covers all six weeks of the CRO agent plan:
 
 - Leads, contacts, interactions and the sales pipeline
 - Workspace settings (your services, price range, ideal client, tone) that the agent reads
 - The CRO agent's **lead research + fit score** and a separate **re-score**, running on free AI (LM Studio or Ollama locally, Gemini and Groq free tiers in the cloud)
 - **Call prep**, **proposal drafts** and **follow-up emails**, with an approval queue and PDF export
 - A **daily follow-up check**, reminders, and a **chat** with the agent
+- **Deal reviews**, **negotiation help** and a searchable **company brain**
 - Audit log of every change and agent run
 
 Everything runs on your own computer for ₹0.
@@ -59,6 +60,8 @@ Jan, llama.cpp's `llama-server` and OpenRouter work the same way: set `LOCAL_AI_
 
 Model names change often, so copy them from the consoles rather than from tutorials. On Gemini's free tier Google may use your prompts to improve its products, so keep confidential client details local.
 
+**Search by meaning:** the company brain uses LM Studio's embedding model `text-embedding-nomic-embed-text-v1.5` (about 84 MB, loaded on first use). If the server is off, search matches words instead. These requests go only to `LOCAL_AI_URL`.
+
 **Chat speed:** chat asks the model to skip its reasoning (`LOCAL_AI_CHAT_EXTRA={"reasoning_effort": "none"}`, on by default). With reasoning on, the same model had not answered a simple request after 38 seconds; without it, 4 seconds. Drafts and research keep their reasoning.
 
 **Optional web search:** a free Tavily key (app.tavily.com, 1,000 credits/month) in `TAVILY_API_KEY`. Without it, research uses only the lead's own website (home page plus up to two about/team pages) and your notes. Search results are reused for 7 days.
@@ -99,7 +102,15 @@ In the app: run `npm run dev` in `E:\FounderOS\frontend` and open http://localho
 - Approve the email, then **Open in email app** or **Copy**, send it yourself and press **Mark as sent**. That restarts the clock.
 - To have drafts made for you, switch on **Draft follow-ups automatically once a day** in Settings. It runs only while the backend is running. A lead gets no new draft while one is waiting, or for 3 days after the last one.
 
-**Chat** (AI Assistant in the sidebar): ask which leads to focus on, or ask it to look up a lead, move it to another open stage, log a call, set a reminder, research a company or start a draft.
+**Closing deals and learning from them:**
+
+- Move a lead to **Won** or **Lost**. The reason is optional. The last sent proposal is marked accepted or declined, and the agent drafts a **deal review**.
+- The review's timeline facts are computed from your records. A reason is shown with a quote only if those words are in your records; otherwise it is labelled the agent's guess.
+- Correct it and approve it. Only approved reviews join the company brain (**Knowledge Base** in the sidebar).
+- **Negotiation help** on a lead gives answers on price, team size and timeline and compares you with others they may consider. **Save this answer** keeps a good one.
+- Every agent run looks up the closest entries in the company brain and reads them as lessons. Proposals and follow-ups get them with prices and other clients' names removed.
+
+**Chat** (AI Assistant in the sidebar): ask which leads to focus on, or ask it to look up a lead, move it to another open stage, log a call, set a reminder, research a company or start a draft, and search or add to the company brain.
 
 **What the brief contains:** summary, company size, decision makers, pain points, news, tech stack, talking points, open questions, fit score and the pages read. **What the run did** (pages, searches, model, tokens) is listed under the brief.
 
@@ -135,6 +146,12 @@ The same steps through the API (http://localhost:8000/docs): `PUT /api/v1/worksp
 | GET / PATCH | `/api/v1/sales/emails/{id}` | Read or edit an email draft |
 | POST | `/api/v1/sales/emails/{id}/sent` | Record that you sent it |
 | POST | `/api/v1/sales/agent/chat` | Chat with the agent, streamed as server-sent events |
+| POST | `/api/v1/sales/leads/{id}/close` | Close as won or lost, with an optional `reason`; starts a review |
+| POST | `/api/v1/sales/leads/{id}/review` | Draft a closed deal's review again |
+| GET / PATCH | `/api/v1/sales/reviews/{id}` | Read or edit a deal review |
+| POST | `/api/v1/sales/leads/{id}/objections` | Negotiation help (background) |
+| GET / POST / PATCH / DELETE | `/api/v1/knowledge[/{id}]` | The company brain |
+| GET | `/api/v1/knowledge/search?q=` | Search it, by meaning or by words |
 | GET | `/api/v1/sales/activity` | Recent sales events for the Home page |
 
 Pipeline stages: `new → qualified → discovery → proposal_sent → negotiation → won / lost`. A lead is **stale** after 3 days without a call, email or meeting. Research and re-scoring never move a lead's stage. Databases that still use the old `researched` / `contacted` stages are converted on startup.
@@ -146,6 +163,9 @@ All times are stored and returned as UTC. An agent run that was still active whe
 - The agent drafts; you decide and you send. Nothing is ever sent to anyone.
 - Chat can't close deals, delete anything or send anything. After it reads web content (research, a website, a search), it can't change or start anything in that reply, so text hidden in a page can't act through it.
 - Chat reads only the website saved on a lead, never an address it makes up.
+- Nothing a model wrote about a deal becomes a lesson until you approve it, and editing an approved review withdraws it until you approve again.
+- Chat saves only your own words to the company brain: text the model adds or rewrites is refused.
+- A quote in a deal review shows the words are in your records, not that they prove the reason.
 - Follow-up emails get the same checks as proposals. The greeting and sign-off are added by code, so no name is sent to the model.
 - **Chat messages are sent to the model as you type them.** Local models are tried first; if yours is off and a cloud key is set, the cloud answers.
 - A price outside the range in Settings is removed from a draft, and so are money amounts written into its text. The price lives in one field.
@@ -173,13 +193,13 @@ python -m pytest -q
 python -m app.evaluate --limit 2
 ```
 
-Runs call prep, a proposal and a follow-up over the 10 sample leads plus two awkward cases (a budget below your range, a vague brief) and saves what the agent wrote to `eval_runs/`. It uses your company settings and past proposals on a throwaway database. Leave out `--limit` for the full set, which takes over an hour on a local model. `--hard-cases` runs only the awkward two; `--research` adds research.
+Runs call prep, a proposal and a follow-up over the open sample leads and a deal review over the closed ones, plus two awkward cases (a budget below your range, a vague brief) and saves what the agent wrote to `eval_runs/`. It uses your company settings and past proposals on a throwaway database. Leave out `--limit` for the full set, which takes over an hour on a local model. `--hard-cases` runs only the awkward two; `--research` adds research.
 
 ## Database
 
 Default is a local SQLite file (`founderos.db`), so there's nothing to install. New optional columns are added to older databases on startup. To use MySQL in Docker as in `architecture.md`, set `DATABASE_URL=mysql+pymysql://user:pass@localhost:3306/founderos` in `.env`. Tables are created on startup; add Alembic migrations once the schema settles.
 
-## Not built yet (next weeks)
+## Not built yet
 
-- Week 6: Company brain (knowledge + win/loss reviews)
 - Login (JWT). Until then, keep the server on your own machine only.
+- Supabase (or another hosted database) and a paid model: the plan's gate before real client data.

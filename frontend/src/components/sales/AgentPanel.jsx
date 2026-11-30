@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Gauge, MessageSquare, PhoneCall, Search } from 'lucide-react';
+import { FileText, Gauge, MessageSquare, PhoneCall, Search, Shield } from 'lucide-react';
 import CallPrep from './CallPrep';
 import FitScore from './FitScore';
 import FollowUpModal from './FollowUpModal';
+import Negotiation from './Negotiation';
 import ResearchBrief from './ResearchBrief';
 import RunDetails from './RunDetails';
 import { useAgentRun } from './useAgentRun';
@@ -52,6 +53,7 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
     onStarted: (task) => onStarted('latest_follow_up_task', task),
     onFinished,
   });
+  const negotiate = useAgentRun(runOf('latest_objections_task', salesService.startObjections));
   const [askingFollowUp, setAskingFollowUp] = useState(false);
   const waitingEmail = lead.emails.find((e) => e.status === 'draft');
   const missing = useMissingCompanyDetails();
@@ -74,6 +76,12 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
       details: lead.latest_proposal_task,
     },
     { run: followUp, name: 'follow-up draft', doing: 'Writing a follow-up email.', details: lead.latest_follow_up_task },
+    {
+      run: negotiate,
+      name: 'negotiation help',
+      doing: 'Working out likely objections and answers.',
+      details: lead.latest_objections_task,
+    },
   ];
 
   return (
@@ -111,6 +119,15 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
           title="The draft goes to Approvals. Nothing is sent."
         >
           <MessageSquare size={14} /> {followUp.running ? 'Writing…' : 'Draft follow-up'}
+        </button>
+        <button
+          type="button"
+          className="sales-btn"
+          disabled={negotiate.busy}
+          onClick={() => negotiate.run()}
+          title="Likely objections on price, team size and timeline, with answers"
+        >
+          <Shield size={14} /> {negotiate.running ? 'Thinking…' : 'Negotiation help'}
         </button>
       </div>
 
@@ -153,6 +170,9 @@ export default function AgentPanel({ lead, onStarted, onFinished }) {
 
       {lead.fit && <FitScore fit={lead.fit} />}
       {lead.latest_call_prep && <CallPrep prep={lead.latest_call_prep} />}
+      {lead.latest_negotiation && (
+        <Negotiation key={lead.latest_negotiation.created_at} leadId={lead.id} negotiation={lead.latest_negotiation} />
+      )}
 
       {brief ? (
         <ResearchBrief brief={brief} />

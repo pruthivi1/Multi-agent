@@ -1,7 +1,8 @@
 """Run the CRO agent over a fixed set of sample leads and save what it wrote, to compare after a
 prompt or model change.
 
-    python -m app.evaluate                 call prep, a proposal and a follow-up for each sample lead
+    python -m app.evaluate                 call prep, a proposal and a follow-up for each sample lead,
+                                           and a deal review for the won and lost ones
     python -m app.evaluate --limit 2       only the first two
     python -m app.evaluate --hard-cases    only the awkward ones
 
@@ -49,8 +50,8 @@ def read_company(url: str) -> tuple[tuple | None, list[tuple]]:
 
 
 def describe(action: str, lead_id: int, db) -> str:
-    from app.models import EmailDraft, Lead, Proposal
-    from app.services import email_service, lead_service, proposal_service
+    from app.models import DealReview, EmailDraft, Lead, Proposal
+    from app.services import email_service, lead_service, proposal_service, review_service
 
     detail = lead_service.to_detail(db, db.get(Lead, lead_id))
     if action == "research" and detail.latest_research:
@@ -71,6 +72,9 @@ def describe(action: str, lead_id: int, db) -> str:
         checks = [f"- {kind}: {item}" for kind, items in
                   (("Question", e.questions), ("Blocker", e.blockers), ("Warning", e.warnings)) for item in items]
         return "\n".join([f"**{e.subject}**", "", e.body, "", *checks])
+    if action == "deal review" and detail.reviews:
+        r = review_service.to_out(db, db.get(DealReview, detail.reviews[0].id))
+        return "\n".join([f"**{r.title}**", "", r.content_md, "", *(f"- Question: {q}" for q in r.questions)])
     return ""
 
 
@@ -90,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     from sqlalchemy import select
 
     from app.agent.call_prep import run_call_prep
+    from app.agent.deal_review import run_deal_review
     from app.agent.follow_up import run_follow_up
     from app.agent.proposal import run_proposal
     from app.agent.research import run_research
@@ -128,7 +133,12 @@ def main(argv: list[str] | None = None) -> int:
         out.write(f"# Agent test run, {datetime.now():%d %b %Y %H:%M}\n\n{len(leads)} leads, past proposals: {len(past)}\n")
         for lead_id, company_name in leads:
             out.write(f"\n## {company_name}\n")
-            for label, task_type, handler in actions:
+            with SessionLocal() as db:
+                closed = db.get(Lead, lead_id).stage.value in ("won", "lost")
+            # A closed deal needs only its review (and research, if asked for).
+            wanted = ([a for a in actions if a[0] == "research"] + [("deal review", "deal_review", run_deal_review)]
+                      if closed else actions)
+            for label, task_type, handler in wanted:
                 print(f"{company_name}: {label}...", flush=True)
                 started = time.time()
                 with SessionLocal() as db:

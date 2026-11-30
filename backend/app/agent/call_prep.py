@@ -7,7 +7,7 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.agent.context import lead_context, load_lead
+from app.agent.context import lead_context, load_lead, memory
 from app.agent.prompts import CALL_PREP_TASK, build_system, untrusted
 from app.agent.runs import AGENT, check_lead_still_there, complete_validated, finish
 from app.models import AgentTask
@@ -27,7 +27,7 @@ def run_call_prep(db: Session, task: AgentTask, trace: dict) -> None:
         deal_value=context.deal_value, notes=context.notes or "none", activity=context.activity or "none",
         research=untrusted(context.research),
     )
-    system = build_system(ws.settings or {}, ws.name)
+    system = build_system(ws.settings or {}, ws.name, memory(db, lead, context, trace))
     prep, model_used = complete_validated(get_model_chain(heavy=False), system, user, CallPrep, trace)
 
     # A rival named out of thin air is a guess. Say which names actually appear in what we sent.

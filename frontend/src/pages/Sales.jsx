@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { MessageSquare, Plus, Search } from 'lucide-react';
 import LeadCard from '../components/sales/LeadCard';
 import LeadFormModal from '../components/sales/LeadFormModal';
-import LostReasonModal from '../components/sales/LostReasonModal';
-import { STAGES, errorText, formatINR, stageLabel } from '../components/sales/salesUtils';
+import CloseDealModal from '../components/sales/CloseDealModal';
+import { STAGES, errorText, formatINR, isClosed, stageLabel } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
 import { useSales } from '../context/salesContext';
 import { salesService } from '../services/salesService';
@@ -15,7 +15,7 @@ export default function Sales() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
-  const [losing, setLosing] = useState(null); // lead waiting for a lost reason
+  const [closing, setClosing] = useState(null); // { lead, outcome } waiting for a reason
   const [dropStage, setDropStage] = useState(null);
   const [checking, setChecking] = useState(false);
   const { summary, refreshSummary } = useSales();
@@ -43,22 +43,25 @@ export default function Sales() {
     reload();
   }, [reload]);
 
-  const move = (lead, stage, lostReason) => {
-    if (stage === lead.stage) return;
-    if (stage === 'lost' && !lostReason) {
-      setLosing(lead);
-      return;
-    }
-    // Show the move at once; reload() puts the card back if the server refuses.
+  // Show the move at once; reload() puts the card back if the server refuses.
+  const apply = (lead, stage, request, message) => {
     setLeads((list) => list.map((l) => (l.id === lead.id ? { ...l, stage } : l)));
-    const patch = lostReason ? { stage, lost_reason: lostReason } : { stage };
-    salesService
-      .updateLead(lead.id, patch)
+    request()
       .then(
-        () => addToast(`${lead.company_name} moved to ${stageLabel(stage)}`, 'success'),
+        (result) => addToast(result?.review_note ?? message, result?.review_note ? 'warning' : 'success'),
         (e) => addToast(errorText(e), 'warning'),
       )
       .finally(reload);
+  };
+
+  const move = (lead, stage) => {
+    if (stage === lead.stage) return;
+    if (isClosed(stage) && !isClosed(lead.stage)) {
+      setClosing({ lead, outcome: stage });
+      return;
+    }
+    apply(lead, stage, () => salesService.updateLead(lead.id, { stage }),
+      `${lead.company_name} moved to ${stageLabel(stage)}`);
   };
 
   const draftFollowUps = () => {
@@ -107,6 +110,13 @@ export default function Sales() {
                 (summary.due_reminders ? ` · ${summary.due_reminders} reminder${summary.due_reminders > 1 ? 's' : ''} due` : '')
               : 'Drag a card, or use its menu, to move a lead to another stage'}
           </p>
+          {summary?.won_count + summary?.lost_count > 0 && (
+            <p>
+              Won {summary.won_count} of {summary.stages.reduce((total, s) => total + s.count, 0)} leads
+              {summary.lost_count > 0 &&
+                ` · Lost deals with an approved review: ${summary.lost_reviewed} of ${summary.lost_count}`}
+            </p>
+          )}
           {(metrics?.sent_after_call > 0 || metrics?.approved > 0) && (
             <p>
               {metrics.sent_after_call > 0 &&
@@ -196,13 +206,16 @@ export default function Sales() {
           }}
         />
       )}
-      {losing && (
-        <LostReasonModal
-          companyName={losing.company_name}
-          onClose={() => setLosing(null)}
+      {closing && (
+        <CloseDealModal
+          companyName={closing.lead.company_name}
+          outcome={closing.outcome}
+          onClose={() => setClosing(null)}
           onConfirm={(reason) => {
-            setLosing(null);
-            move(losing, 'lost', reason);
+            const { lead, outcome } = closing;
+            setClosing(null);
+            apply(lead, outcome, () => salesService.closeLead(lead.id, { outcome, reason }),
+              `${lead.company_name} marked ${outcome}. A deal review is being written.`);
           }}
         />
       )}

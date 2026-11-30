@@ -4,9 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.sales import LeadStage
-from app.schemas.agent import AgentTaskOut, CallQuestion, Competitor
+from app.schemas.agent import AgentTaskOut, CallQuestion, Competitor, Objection, Rival
 from app.schemas.common import UtcDatetime, to_utc
-from app.schemas.proposal import EmailSummary, ProposalSummary
+from app.schemas.proposal import EmailSummary, ProposalSummary, ReviewSummary
 
 
 class ContactIn(BaseModel):
@@ -148,6 +148,13 @@ class CallPrepOut(BaseModel):
     created_at: UtcDatetime
 
 
+class NegotiationOut(BaseModel):
+    objections: list[Objection]
+    competitors: list[Rival]
+    model_used: str | None
+    created_at: UtcDatetime
+
+
 class LeadDetail(LeadOut):
     contacts: list[ContactOut] = []
     interactions: list[InteractionOut] = []
@@ -156,12 +163,21 @@ class LeadDetail(LeadOut):
     latest_call_prep: CallPrepOut | None = None
     proposals: list[ProposalSummary] = []  # newest version first
     emails: list[EmailSummary] = []  # newest first
+    reviews: list[ReviewSummary] = []  # newest first
+    latest_negotiation: NegotiationOut | None = None
     # The newest runs, so the UI can resume a running one or show why it failed.
     latest_research_task: AgentTaskOut | None = None
     latest_score_task: AgentTaskOut | None = None
     latest_call_prep_task: AgentTaskOut | None = None
     latest_proposal_task: AgentTaskOut | None = None
     latest_follow_up_task: AgentTaskOut | None = None
+    latest_objections_task: AgentTaskOut | None = None
+    latest_review_task: AgentTaskOut | None = None
+
+
+class CloseOut(BaseModel):
+    lead: LeadDetail
+    review_note: str | None = None  # why no deal review was started, if one wasn't
 
 
 class ProposalMetrics(BaseModel):
@@ -186,5 +202,6 @@ class PipelineSummary(BaseModel):
     lost_count: int
     win_rate: float | None
     pending_approvals: int = 0
+    lost_reviewed: int = 0  # lost deals with an approved review; the plan's target is all of them
     due_reminders: int = 0
     proposal_metrics: ProposalMetrics = ProposalMetrics()

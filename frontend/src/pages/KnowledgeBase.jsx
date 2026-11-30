@@ -1,187 +1,171 @@
 // src/pages/KnowledgeBase.jsx
-import React, { useState } from 'react';
-import {
-  BookOpen,
-  Search,
-  Plus,
-  FileText,
-  Bookmark,
-  Folder,
-  Tag,
-  Sparkles,
-} from 'lucide-react';
+// The company brain: what the agents can look up about earlier deals.
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import ConfirmModal from '../components/sales/ConfirmModal';
+import KnowledgeModal from '../components/sales/KnowledgeModal';
+import Markdown from '../components/sales/Markdown';
+import { KNOWLEDGE_KINDS, errorText, formatDate } from '../components/sales/salesUtils';
 import { useApp } from '../context/AppContext';
+import { salesService } from '../services/salesService';
+import '../components/sales/sales.css';
 
 export default function KnowledgeBase() {
+  const [entries, setEntries] = useState(null);
+  const [kind, setKind] = useState(''); // '' means every kind
+  const [query, setQuery] = useState('');
+  const [searched, setSearched] = useState(''); // the question the shown results answer
+  const [error, setError] = useState('');
+  const [dialog, setDialog] = useState(null); // { type: 'edit' | 'remove', entry }
   const { addToast } = useApp();
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [searchFilter, setSearchFilter] = useState('');
 
-  const documents = [
-    {
-      id: 'doc-1',
-      title: 'FounderOS Core Mission & Product Manifesto',
-      category: 'Company Policy',
-      tag: 'Identity',
-      updated: 'Nov 12, 2026',
-      excerpt:
-        'Sovereign local-first AI operating platform that maximizes founder autonomy and capital efficiency across multiple venture phases.',
-    },
-    {
-      id: 'doc-2',
-      title: 'EduAI Platform System Architecture & RAG Pipeline',
-      category: 'Technical Spec',
-      tag: 'Architecture',
-      updated: 'Nov 15, 2026',
-      excerpt:
-        'FastAPI backend, MySQL persistence, timescaled telemetry, and multi-turn student evaluation orchestrator.',
-    },
-    {
-      id: 'doc-3',
-      title: 'B2B Academy Pricing & Contract Standard Terms',
-      category: 'Finance & Legal',
-      tag: 'Pricing',
-      updated: 'Nov 10, 2026',
-      excerpt:
-        'Standard annual seat license of ₹45,000 for cohorts up to 100 students, including support SLA and local deployment assistance.',
-    },
-    {
-      id: 'doc-4',
-      title: 'Tech Expo 2026 Inbound Follow-up Script',
-      category: 'Marketing',
-      tag: 'Playbook',
-      updated: 'Nov 18, 2026',
-      excerpt:
-        'Qualification rubric for high-intent school decision makers with automated demo scheduling links.',
-    },
-    {
-      id: 'doc-5',
-      title: 'Local LLM Quantization & Hardware Evaluation Note',
-      category: 'Research Notes',
-      tag: 'AI/ML',
-      updated: 'Oct 28, 2026',
-      excerpt:
-        'Performance comparison between AWQ 4-bit and GGUF Q5_K_M on local RTX 4090 station for sub-300ms inference.',
-    },
-  ];
+  const load = useCallback(() => {
+    const filter = kind || undefined;
+    const request = searched ? salesService.searchKnowledge(searched, filter) : salesService.listKnowledge(filter);
+    return request.then(
+      (data) => {
+        setEntries(data);
+        setError('');
+      },
+      (e) => setError(errorText(e)),
+    );
+  }, [kind, searched]);
 
-  const filtered = documents.filter((d) => {
-    const matchesCategory = selectedCategory === 'All' || d.category === selectedCategory;
-    const matchesSearch =
-      d.title.toLowerCase().includes(searchFilter.toLowerCase()) ||
-      d.excerpt.toLowerCase().includes(searchFilter.toLowerCase());
-    return matchesCategory && matchesSearch;
-  });
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const search = (e) => {
+    e.preventDefault();
+    const text = query.trim();
+    if (text.length === 1) return;
+    setSearched(text);
+  };
+
+  const clear = () => {
+    setQuery('');
+    setSearched('');
+  };
+
+  const save = (body) => {
+    const { entry } = dialog;
+    const request = entry ? salesService.updateKnowledge(entry.id, body) : salesService.addKnowledge(body);
+    return request.then(() => {
+      setDialog(null);
+      addToast('Saved to the company brain', 'success');
+      return load();
+    });
+  };
 
   return (
     <div className="page-container">
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="sales-header">
         <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#0F172A', letterSpacing: '-0.4px' }}>
-            Company Knowledge Base
-          </h1>
-          <p style={{ fontSize: '13px', color: '#64748B', marginTop: '2px' }}>
-            Central repository of architectural blueprints, market playbooks, and company policies
-          </p>
+          <h1>Company Knowledge Base</h1>
+          <p>Win and loss notes, objection answers, case studies, offers and past proposals. The agent looks these up.</p>
         </div>
-
-        <button
-          onClick={() => addToast('Document composer ready for new entry.', 'info')}
-          className="ai-action-btn"
-          style={{ padding: '8px 16px' }}
-        >
-          <Plus size={16} /> New Document
+        <button type="button" className="ai-action-btn sales-primary" onClick={() => setDialog({ type: 'edit' })}>
+          <Plus size={16} /> Add entry
         </button>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-        <div className="search-input-wrapper" style={{ flex: 1, maxWidth: '420px', padding: '8px 16px' }}>
-          <Search size={16} color="#94A3B8" />
-          <input
-            type="text"
-            placeholder="Search documents and research notes..."
-            value={searchFilter}
-            onChange={(e) => setSearchFilter(e.target.value)}
-          />
-        </div>
-
-        <div style={{ display: 'flex', gap: '6px' }}>
-          {['All', 'Company Policy', 'Technical Spec', 'Finance & Legal', 'Marketing', 'Research Notes'].map(
-            (c) => (
-              <button
-                key={c}
-                onClick={() => setSelectedCategory(c)}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid #CBD5E1',
-                  fontSize: '11.5px',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  backgroundColor: selectedCategory === c ? 'var(--primary)' : '#FFFFFF',
-                  color: selectedCategory === c ? '#FFFFFF' : '#475569',
-                }}
-              >
-                {c}
-              </button>
-            )
-          )}
-        </div>
-      </div>
-
-      {/* Document Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
-        {filtered.map((doc) => (
-          <div key={doc.id} className="dashboard-card" style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: '700',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
-                  backgroundColor: '#EEF2FF',
-                  color: 'var(--primary)',
-                }}
-              >
-                {doc.category}
-              </span>
-              <span style={{ fontSize: '11px', color: '#94A3B8' }}>{doc.updated}</span>
-            </div>
-
-            <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#0F172A', marginBottom: '8px' }}>
-              {doc.title}
-            </h3>
-
-            <p style={{ fontSize: '12.5px', color: '#475569', lineHeight: '1.45', marginBottom: '14px' }}>
-              {doc.excerpt}
-            </p>
-
-            <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-              <span
-                style={{
-                  fontSize: '11px',
-                  color: '#6366F1',
-                  backgroundColor: '#F5F3FF',
-                  padding: '2px 8px',
-                  borderRadius: '4px',
-                  fontWeight: '700',
-                }}
-              >
-                #{doc.tag}
-              </span>
-              <button
-                onClick={() => addToast(`Opened document "${doc.title}"`, 'info')}
-                style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '12px', fontWeight: '700', cursor: 'pointer' }}
-              >
-                View Document →
-              </button>
-            </div>
-          </div>
+      <div className="sales-header-actions">
+        <form onSubmit={search} className="sales-header-actions">
+          <label className="sales-search">
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="Ask, e.g. client says too expensive"
+              aria-label="Search the company brain"
+              value={query}
+              maxLength="500"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (!e.target.value) setSearched('');
+              }}
+            />
+          </label>
+          <button type="submit" className="sales-btn">Search</button>
+        </form>
+        {[['', 'All'], ...Object.entries(KNOWLEDGE_KINDS)].map(([id, label]) => (
+          <button key={id} type="button" className={`sales-btn ${kind === id ? 'selected' : ''}`} aria-pressed={kind === id} onClick={() => setKind(id)}>
+            {label}
+          </button>
         ))}
       </div>
+
+      {error && (
+        <div className="sales-error sales-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="sales-btn" onClick={load}>Try again</button>
+        </div>
+      )}
+      {entries === null && !error && <p className="sales-muted">Loading…</p>}
+
+      {searched && entries && (
+        <p className="sales-muted" aria-live="polite">
+          {entries.length === 0
+            ? 'Nothing close enough was found.'
+            : `${entries.length} found, closest first, matched by ${entries[0].matched_by ?? 'words'}.`}{' '}
+          {entries[0]?.matched_by === 'words' && 'Start LM Studio’s server to search by meaning. '}
+          <button type="button" className="link-button" onClick={clear}>Show everything</button>
+        </p>
+      )}
+      {!searched && entries?.length === 0 && (
+        <div className="dashboard-card">
+          <p className="sales-text">
+            Nothing here yet. Add an entry, or close a deal in <Link to="/sales">Sales</Link> and approve its review.
+          </p>
+        </div>
+      )}
+
+      <div className="knowledge-grid">
+        {entries?.map((entry) => (
+          <article key={entry.id} className="dashboard-card knowledge-card">
+            <div className="approval-top">
+              <span className="chip">{KNOWLEDGE_KINDS[entry.kind] ?? entry.kind}</span>
+              <span className="sales-muted">{formatDate(entry.created_at)}</span>
+            </div>
+            <h2>{entry.title}</h2>
+            <details>
+              <summary className="sales-muted">{entry.content.replace(/^#+\s*/gm, '').slice(0, 160)}{entry.content.length > 160 ? '…' : ''}</summary>
+              <Markdown text={entry.content} />
+            </details>
+            <div className="approval-footer">
+              <span className="sales-muted">
+                {entry.company_name && <Link to={`/sales/leads/${entry.lead_id}`}>{entry.company_name}</Link>}
+              </span>
+              <span>
+                <button type="button" className="sales-icon-btn" onClick={() => setDialog({ type: 'edit', entry })} aria-label={`Edit ${entry.title}`}>
+                  <Pencil size={14} />
+                </button>
+                <button type="button" className="sales-icon-btn" onClick={() => setDialog({ type: 'remove', entry })} aria-label={`Remove ${entry.title}`}>
+                  <Trash2 size={14} />
+                </button>
+              </span>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      {dialog?.type === 'edit' && (
+        <KnowledgeModal entry={dialog.entry} defaultKind={kind || undefined} onSave={save} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.type === 'remove' && (
+        <ConfirmModal
+          title="Remove entry"
+          message={`Remove "${dialog.entry.title}" from the company brain? This can't be undone.`}
+          confirmLabel="Remove"
+          onClose={() => setDialog(null)}
+          onConfirm={() =>
+            salesService.deleteKnowledge(dialog.entry.id).then(() => {
+              setDialog(null);
+              return load();
+            })
+          }
+        />
+      )}
     </div>
   );
 }
